@@ -395,3 +395,6 @@ labs/data/*
 *.lof
 *.lot
 
+
+# checkpoints generados por los labs (labs/3.5: ~2 GB)
+labs/models/

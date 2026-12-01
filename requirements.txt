@@ -23,6 +23,7 @@ torchvision
 gensim==4.3.3
 transformers==4.37.0
 tokenizers
+tiktoken        # tokenizador BPE de GPT-2 (labs/3.5_PreentrenamientoGPT)
 nltk==3.8.1
 
 # Modelos gráficos probabilísticos (labs/pymc_tutorial)
