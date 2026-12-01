@@ -1,0 +1,373 @@
+% =====================================================================
+%  Estudio de casos --- MDS221 Inteligencia Artificial
+%  Unidad 3: modelos de lenguaje (continúa clase_3_5: preentrenamiento GPT)
+%  Notebook: labs/3.6_AjusteFinoRazonamientoMedico.ipynb
+%  Dataset de evaluación: FreedomIntelligence/medical-o1-verifiable-problem
+%  (Chen et al., 2024, HuatuoGPT-o1)
+% =====================================================================
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[provide=*,spanish]{babel}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath, amssymb, bm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+\usepackage{titlesec}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[colorlinks=true, allbordercolors=white]{hyperref}
+
+% ---------- Paleta UCM (la misma de las clases) ----------
+\definecolor{UCMBlue}{RGB}{4, 171, 226}
+\definecolor{UCMNavy}{RGB}{20, 65, 134}
+\definecolor{AccentGreen}{RGB}{0, 130, 100}
+\definecolor{StanfordRed}{RGB}{140, 21, 21}
+\definecolor{StanfordGray}{RGB}{77, 77, 77}
+\definecolor{LightGray}{RGB}{240, 240, 240}
+
+\hypersetup{linkcolor=UCMNavy, urlcolor=UCMNavy, citecolor=UCMNavy}
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{UCMNavy}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{UCMBlue!80!black}}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.6em}
+
+\setlist[itemize]{leftmargin=1.2em, itemsep=2pt, topsep=3pt}
+\setlist[enumerate]{leftmargin=1.4em, itemsep=2pt, topsep=3pt}
+
+% ---------- Cajas ----------
+\newtcolorbox{pregunta}{colback=UCMBlue!7, colframe=UCMBlue, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+\newtcolorbox{aviso}{colback=StanfordRed!5, colframe=StanfordRed, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+\newtcolorbox{entrega}{colback=AccentGreen!6, colframe=AccentGreen, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+
+% Dato administrativo por completar antes de publicar
+\newcommand{\completar}[1]{\leavevmode{\color{StanfordRed}\textbf{[#1]}}}
+
+\begin{document}
+
+% =====================================================================
+\begin{center}
+{\LARGE\bfseries\color{UCMNavy} Estudio de casos}\\[4pt]
+{\Large\bfseries Razonamiento médico verificable:\\ ajuste fino de un LLM compacto y generalización fuera de distribución}\\[10pt]
+{\normalsize MDS221 --- Inteligencia Artificial \quad$\bullet$\quad Unidad 3}\\[2pt]
+{\normalsize Magíster en Data Science --- Universidad Católica del Maule}\\[2pt]
+{\small Sergio Hernández, PhD \quad$\bullet$\quad \texttt{shernandez@ucm.cl}}
+\end{center}
+\vspace{0.4em}
+\hrule
+\vspace{1em}
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}X@{}}
+\textbf{Modalidad} & Individual.\\
+\textbf{Plazo} & \completar{fecha}\\
+\textbf{Dedicación} & Aproximadamente 18 horas de trabajo autónomo, más unas 8--10 horas de GPU (Google Colab con L4 o A100).\\
+\textbf{Entregables} & Notebook reproducible \texttt{.ipynb} + informe en PDF (máximo 6 páginas).\\
+\textbf{Evaluación} & Rúbrica de la sección~\ref{sec:rubrica} (240 puntos, 60\,\% de exigencia).\\
+\end{tabularx}
+
+\vspace{0.8em}
+\begin{pregunta}
+\textbf{El caso en una frase.} Un modelo de 7--8 mil millones de parámetros se ajusta con unos pocos miles de problemas \textbf{cuya respuesta se puede verificar}. Sube su exactitud en esos problemas, pero ¿aprendió a \emph{razonar} o aprendió el \emph{formato}? La prueba está \textbf{fuera de distribución}: preguntas de examen médico abiertas que el ajuste nunca vio. Y si mejora, \textbf{¿sabe cuándo se equivoca?}
+\end{pregunta}
+
+% =====================================================================
+\section{Contexto}
+
+Desde 2024, los modelos de ``razonamiento'' (o1, DeepSeek-R1, Qwen3 en modo \emph{thinking}) se entrenan con problemas de \textbf{respuesta verificable}: matemática con un número final, código con pruebas unitarias, preguntas con una respuesta canónica. La verificabilidad permite generar cadenas de razonamiento, quedarse con las que terminan bien y reentrenar con ellas, sin anotar el razonamiento a mano. HuatuoGPT-o1 (Chen et al., 2024) llevó la idea a medicina: transformó preguntas de examen de opción múltiple en preguntas abiertas con una respuesta corta verificable.
+
+En este curso tratamos al LLM como lo que es para un científico de datos: un \textbf{modelo estadístico} que entrega una distribución sobre respuestas. Por eso la pregunta no es si el modelo ``funciona'', sino cuánto mejora, con qué incertidumbre, a qué costo computacional, qué tan calibrada es su confianza y en qué tipo de pregunta falla. El notebook de partida es:
+\begin{center}\texttt{labs/3.6\_AjusteFinoRazonamientoMedico.ipynb}\end{center}
+
+% =====================================================================
+\section{Los conjuntos de datos}
+
+\noindent\textbf{Evaluación fuera de distribución:} \texttt{medical-o1-verifiable-problem}\\ Chen et al.~(2024), \emph{HuatuoGPT-o1, Towards Medical Complex Reasoning with LLMs}.\\ arXiv:2412.18925. Licencia Apache-2.0.\\
+{\footnotesize\url{https://huggingface.co/datasets/FreedomIntelligence/medical-o1-verifiable-problem}}
+
+\vspace{0.6em}
+\noindent
+40\,644 preguntas en inglés, en un único \emph{split} \texttt{train}, con dos columnas: \texttt{Open-ended Verifiable Question} y \texttt{Ground-True Answer} (la errata está en el original). Las preguntas provienen de bancos de examen médico (MedQA-USMLE y MedMCQA) reescritos como preguntas abiertas. Un ejemplo:
+
+\vspace{0.3em}
+\noindent\colorbox{LightGray}{\parbox{\dimexpr\textwidth-2\fboxsep}{\small
+\textbf{Q:} \emph{In the context of disseminated intravascular coagulation (DIC), which blood component is expected to show an increase due to the excessive breakdown of fibrin?}\\
+\textbf{A:} \emph{Fibrin degradation products}
+}}
+
+\vspace{0.6em}
+\noindent
+La respuesta es abierta: ``FDPs'', ``D-dimer and other fibrin split products'' o ``productos de degradación del fibrinógeno'' pueden ser correctas o no. \textbf{Verificar requiere un juez}, y el juez también es un modelo con error. Ese es el primer problema estadístico del caso.
+
+\vspace{0.6em}
+\noindent
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{2.9cm}>{\raggedright}p{3.6cm}r>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Rol} & \textbf{Conjunto} & \textbf{Tamaño} & \textbf{Uso}\\
+\midrule
+Ajuste, dominio general & GSM8K \texttt{train} & \texttt{N\_TRAIN} & Problemas aritméticos con respuesta numérica; fuente de razonamiento verificable \emph{fuera} de medicina.\\
+Prueba en distribución & GSM8K \texttt{test} & 1\,319 & Mide lo que el ajuste en matemática debería mejorar.\\
+Ajuste, dominio médico & medical-o1, partición \texttt{M-train} & \texttt{N\_TRAIN} & Solo para la condición (c) de la pregunta central.\\
+Prueba fuera de distribución & medical-o1, partición \texttt{M-eval} & 1\,000 & \textbf{Métrica principal del informe.} Nunca se usa para elegir nada.\\
+Validación & medical-o1, partición \texttt{M-val} & 300 & Elegir \emph{checkpoints}, temperatura y umbrales.\\
+\bottomrule
+\end{tabularx}}
+
+\vspace{0.6em}
+\noindent
+{\sloppy Las particiones de medical-o1 son disjuntas y se generan con una semilla fija en el notebook, \textbf{después de eliminar duplicados y casi-duplicados} (la misma pregunta clínica aparece reformulada; véase T5). Los parámetros se fijan en una celda:\par}
+
+\vspace{0.3em}
+\noindent\colorbox{LightGray}{\parbox{\dimexpr\textwidth-2\fboxsep}{\ttfamily\small
+MODEL\_ID~~~= 'Qwen/Qwen2.5-7B-Instruct'~~\# o 'meta-llama/Llama-3.1-8B-Instruct'\\
+TRAIN\_SET~~= 'gsm8k'~~~~~~~~~~~~~~~~~~~~~\# 'gsm8k', 'medical' o 'none'\\
+N\_TRAIN~~~~= 2000~~~~~~~~~~~~~~~~~~~~~~~~\# problemas usados para el ajuste\\
+LORA\_R~~~~~= 16~~~~~~~~~~~~~~~~~~~~~~~~~~\# rango de los adaptadores (QLoRA, 4 bits)\\
+K\_SAMPLES~~= 8~~~~~~~~~~~~~~~~~~~~~~~~~~~\# muestras por pregunta (autoconsistencia)\\
+MAX\_NEW\_TOKENS = 1024\\
+JUDGE\_ID~~~= 'Qwen/Qwen2.5-32B-Instruct-AWQ'~\# juez de equivalencia de respuestas\\
+SEED~~~~~~~= 0
+}}
+
+% =====================================================================
+\section{El método de ajuste: \emph{rejection-sampling fine-tuning}}
+
+Para que las dos condiciones de ajuste difieran \textbf{solo en el dominio}, ambas usan el mismo procedimiento (una variante de STaR, Zelikman et al., 2022):
+\begin{enumerate}
+	\item Para cada problema de ajuste, el modelo base genera $K$ cadenas de razonamiento con temperatura $0{,}7$.
+	\item Un verificador decide si la respuesta final de cada cadena es correcta: comparación numérica en GSM8K; el juez en medical-o1.
+	\item Se conserva a lo sumo una cadena correcta por problema y se ajusta el modelo base con QLoRA (Dettmers et al., 2023) sobre esas cadenas, una época.
+\end{enumerate}
+El modelo aprende de sus propios aciertos: no hay un ``profesor'' más grande. Lo que cambia la distribución del modelo es \emph{qué} problemas se filtran, y eso es lo que se debe estudiar.
+
+% =====================================================================
+\section{Línea base fuerte}
+
+Un ajuste fino solo es una contribución si le gana a lo que se obtiene \textbf{sin entrenar}, gastando el mismo cómputo en inferencia. Ejecute el notebook con la configuración por defecto y complete esta tabla sobre \texttt{M-eval} (salvo la columna GSM8K):
+
+\vspace{0.5em}
+\noindent
+{\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}X*{5}{>{\centering\arraybackslash}p{1.5cm}}@{}}
+\toprule
+\textbf{Método} & \textbf{Médica} & \textbf{IC 95\,\%} & \textbf{GSM8K} & \textbf{ECE} & \textbf{Tokens}\\
+\midrule
+Base, respuesta directa         & & & & & \\
+Base, razonamiento \emph{zero-shot}     & & & & & \\
+Base, razonamiento, 5 ejemplos           & & & & & \\
+Base, autoconsistencia ($k = 8$, voto)  & & & & & \\
+\midrule
+Ajuste RFT en GSM8K                                 & & & & & \\
+Ajuste RFT en \texttt{M-train}                      & & & & & \\
+\midrule
+\emph{Referencia:} HuatuoGPT-o1-8B                  & & & & & \\
+\bottomrule
+\end{tabularx}}
+
+\vspace{0.8em}
+\noindent
+\emph{Médica} y \emph{GSM8K} son exactitudes; \emph{Tokens} es el número de tokens generados por pregunta. La exactitud médica es la \textbf{exactitud corregida por el error del juez} (T1). Los intervalos son \emph{bootstrap} por pregunta (2\,000 remuestreos). Los tokens se suman sobre las $k$ muestras cuando corresponde: es la moneda con que se compara el cómputo de inferencia.
+
+La fila de referencia es un modelo público \textbf{entrenado con este mismo conjunto}: para él, \texttt{M-eval} \emph{no} está fuera de distribución y probablemente esté contaminado. Sirve como techo optimista, no como competidor justo.
+
+\begin{pregunta}
+\textbf{Pregunta central del caso.} Para un asistente que responde preguntas clínicas con un modelo de 7--8B que cabe en una GPU, ¿conviene (a) \textbf{no ajustar} y gastar el presupuesto en inferencia (ejemplos en el prompt y autoconsistencia), (b) ajustar con \textbf{razonamiento verificable de otro dominio} (matemática, abundante y barata de verificar) esperando que transfiera, o (c) ajustar con \textbf{datos médicos verificables}, cuyo verificador es más caro y más ruidoso? Su informe debe defender una respuesta \textbf{con evidencia propia}: exactitud, calibración y costo.
+\end{pregunta}
+
+% =====================================================================
+\section{Tareas}
+
+Las métricas finales se reportan siempre en \texttt{M-eval} y GSM8K \texttt{test}; \texttt{M-val} solo sirve para elegir. Toda diferencia entre dos modelos se reporta con su intervalo y con una \textbf{prueba pareada} (las mismas preguntas se responden con ambos modelos). El ajuste principal de T2 se repite con \textbf{al menos 2 semillas de entrenamiento}; el resto puede usar una, declarándolo.
+
+\subsection*{T1 --- Línea base y validez del verificador}
+\begin{enumerate}
+	\item Complete la tabla de la línea base. Reporte además la tasa de respuestas sin formato extraíble y la de respuestas truncadas por \texttt{MAX\_NEW\_TOKENS}.
+	\item \textbf{Valide al juez.} Anote a mano 150 pares (respuesta del modelo, respuesta de referencia) de \texttt{M-val}, estratificados para que haya aciertos y errores. Reporte el $\kappa$ de Cohen entre usted y el juez, y la sensibilidad $\mathrm{Se}$ y especificidad $\mathrm{Sp}$ del juez. Compare con un verificador léxico (coincidencia normalizada de cadenas).
+	\item Con la exactitud observada $\hat p$, estime la exactitud corregida $\tilde p = (\hat p + \mathrm{Sp} - 1)/(\mathrm{Se} + \mathrm{Sp} - 1)$ (Rogan y Gladen, 1978) y discuta cuánto cambia el orden de los métodos.
+	\item Calcule el \textbf{efecto mínimo detectable} con $n = 1\,000$ preguntas pareadas ($\alpha = 0{,}05$, potencia $0{,}8$). ¿Qué diferencias de la tabla son indistinguibles del ruido?
+\end{enumerate}
+
+\subsection*{T2 --- Ajuste fino y generalización fuera de distribución}
+\begin{enumerate}
+	\item Entrene las dos condiciones RFT. Reporte cuántos problemas sobrevivieron al filtro en cada dominio y la longitud media de las cadenas conservadas.
+	\item Construya la matriz \emph{entrenado en} $\times$ \emph{evaluado en} (base, GSM8K, médico) $\times$ (GSM8K, médico), con intervalos. Para cada celda contra el modelo base, aplique la prueba de McNemar sobre los pares discordantes.
+	\item ¿Transfiere el razonamiento matemático a medicina? Separe el efecto en dos: preguntas donde el modelo base \emph{no} razonaba y ahora sí, y preguntas donde cambia la respuesta final. ¿La ganancia viene del formato o del contenido?
+	\item ¿Hay \textbf{olvido}? Mida si el ajuste médico empeora GSM8K y viceversa.
+\end{enumerate}
+
+\subsection*{T3 --- Calibración y predicción selectiva}
+\begin{enumerate}
+	\item Obtenga tres señales de confianza por pregunta: (i) la fracción de las $k$ muestras que coinciden con la respuesta mayoritaria, (ii) la confianza verbalizada (0--100) que el modelo declara al final y (iii) la probabilidad media por token de la respuesta final.
+	\item Para cada señal y cada modelo, reporte el \emph{Expected Calibration Error} con 10 intervalos,
+	\[ \mathrm{ECE} = \sum_{b=1}^{B} \frac{|S_b|}{n}\,\bigl|\,\mathrm{acc}(S_b) - \mathrm{conf}(S_b)\,\bigr|, \]
+	el puntaje de Brier y un diagrama de confiabilidad. Ajuste una temperatura en \texttt{M-val} y reporte el ECE antes y después en \texttt{M-eval}.
+	\item Grafique la curva \textbf{riesgo--cobertura}: si el modelo se abstiene en las preguntas de menor confianza, ¿qué error tiene en las que sí responde? Reporte el área bajo la curva (AURC) y la cobertura alcanzable con un error máximo del 20\,\%.
+	\item ¿El ajuste fino empeoró la calibración aunque haya mejorado la exactitud? Explique por qué entrenar solo con cadenas correctas puede volver al modelo más confiado.
+\end{enumerate}
+
+\subsection*{T4 --- Eficiencia: cómputo de entrenamiento frente a cómputo de inferencia}
+\begin{enumerate}
+	\item Varíe \texttt{LORA\_R} $\in \{8, 64\}$ y \texttt{N\_TRAIN} $\in \{500, 2\,000\}$ en la condición que haya resultado mejor. Reporte parámetros entrenables, memoria máxima de GPU, horas de GPU y exactitud.
+	\item Grafique exactitud médica contra tokens generados por pregunta para todos los métodos (incluya autoconsistencia con $k \in \{1, 4, 8, 16\}$). Marque la \textbf{frontera de Pareto}.
+	\item Compare a igual cómputo: ¿a partir de cuántas preguntas respondidas se amortizan las horas de GPU del ajuste frente a usar autoconsistencia con el modelo base?
+\end{enumerate}
+
+\subsection*{T5 --- Análisis de fallas y contaminación}
+\begin{enumerate}
+	\item Tome 60 errores del mejor modelo en \texttt{M-eval} y clasifíquelos: falta de conocimiento, error de razonamiento, respuesta correcta mal juzgada, referencia ambigua o errónea, formato o truncamiento. Reporte las proporciones con intervalos y un ejemplo comentado de cada tipo.
+	\item Mida la fuga entre particiones: busque pares de \texttt{M-train} y \texttt{M-eval} con similitud de \emph{embeddings} mayor a 0{,}9 y estime qué parte de la ganancia de la condición (c) desaparece al excluirlos.
+	\item ¿El largo del razonamiento predice el acierto? Grafique la exactitud por cuartil de longitud y discuta si los razonamientos largos indican dificultad o divagación.
+\end{enumerate}
+
+\subsection*{T6 --- Desplazamiento dentro del dominio médico}
+\begin{enumerate}
+	\item Asigne a cada pregunta de \texttt{M-train} y \texttt{M-eval} una especialidad (farmacología, cardiología, microbiología, \ldots) con el juez o con agrupamiento de \emph{embeddings}; valide 50 asignaciones a mano.
+	\item Repita la condición (c) dejando fuera \textbf{dos especialidades completas} del ajuste. Compare la ganancia en especialidades vistas y no vistas: ¿lo aprendido es conocimiento médico o un estilo de respuesta?
+	\item \textbf{Opcional (bonificación):} reemplace RFT por GRPO (Shao et al., 2024) con recompensa del verificador en 300 problemas, y compare exactitud, calibración y horas de GPU.
+\end{enumerate}
+
+% =====================================================================
+\section{Entregables}
+
+\begin{entrega}
+\begin{enumerate}[leftmargin=1.6em]
+	\item \textbf{Notebook reproducible} (\texttt{.ipynb}), ejecutado y con todas las salidas visibles. Toda cifra del informe debe aparecer en una salida del notebook. Guarde en un archivo las generaciones y los veredictos del juez, para poder recalcular métricas sin volver a generar. Un cuaderno que no corre se evalúa como si no se hubiera entregado.
+	\item \textbf{Informe} en PDF, máximo 6 páginas sin contar referencias ni anexos, con esta estructura mínima:
+	\begin{itemize}
+		\item Métodos: modelo, plantilla de prompt, decodificación, verificador, procedimiento de ajuste, particiones y todo parámetro que haya cambiado respecto del notebook.
+		\item Línea base completa y validación del juez (T1).
+		\item Resultados de T2--T6, cada uno con su tabla o figura, su incertidumbre y su lectura.
+		\item Su respuesta a la pregunta central: (a), (b) o (c) --- \textbf{y por qué descarta las otras dos}.
+		\item Una sección final de \textbf{límites}: qué no logró establecer y qué experimento habría hecho falta.
+	\end{itemize}
+	\item \textbf{Nombre de archivos:} \texttt{T3.6\_<apellido>\_<nombre>.ipynb} y \texttt{.pdf}.
+\end{enumerate}
+\end{entrega}
+
+\vspace{0.4em}
+\noindent
+\textbf{Sobre el uso de asistentes de IA.} Está permitido y se espera que lo declaren: incluyan un párrafo indicando qué herramienta usaron y para qué. Lo que se evalúa es el criterio con que interpretan los resultados, y eso no se delega. Un informe con conclusiones que el propio cuaderno no respalda se penaliza en \emph{Análisis de datos y evidencia}, independientemente de quién lo haya escrito.
+
+\begin{aviso}
+\textbf{Subir la exactitud no es el resultado.} Con 1\,000 preguntas, un juez imperfecto y particiones que pueden filtrarse, una mejora de 3 puntos puede ser ruido, error del juez o memorización. Lo que se evalúa es que identifiquen \textbf{qué parte de la mejora sobrevive} a la corrección del juez, a la prueba pareada y a la eliminación de casi-duplicados, y si el modelo resultante sabe abstenerse. Este caso es un ejercicio de evaluación: ningún modelo de 7--8B debe usarse para decisiones clínicas.
+\end{aviso}
+
+% =====================================================================
+\section{Rúbrica de evaluación}
+\label{sec:rubrica}
+
+\noindent
+Seis criterios, cuatro niveles. Puntaje máximo \textbf{240 puntos}. La tarea opcional de GRPO suma hasta 10 puntos de bonificación, con tope en 240.
+
+\vspace{0.6em}
+\footnotesize
+\noindent
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.35cm} *{4}{>{\raggedright\arraybackslash}X}@{}}
+\toprule
+\textbf{Aspecto} & \textbf{Excelente (40)} & \textbf{Bueno (30)} & \textbf{Aceptable (20)} & \textbf{Bajo (10)}\\
+\midrule
+
+\textbf{Reproducción y rigor experimental}
+& El cuaderno corre completo; particiones deduplicadas y fijas; decisiones tomadas en \texttt{M-val}; dos semillas de entrenamiento; generaciones guardadas; cambios declarados.
+& Línea base completa con protocolo correcto; la repetición con semillas o la declaración de cambios es parcial.
+& Protocolo discutible: hiperparámetros o temperatura elegidos en \texttt{M-eval}, o una sola semilla en T2.
+& El cuaderno no corre o las cifras del informe no son verificables.\\
+\addlinespace[3pt]
+
+\textbf{Evaluación e inferencia estadística (T1--T2)}
+& Valida al juez con $\kappa$, Se y Sp; corrige la exactitud; intervalos y pruebas pareadas en toda comparación; usa el efecto mínimo detectable para leer la tabla.
+& Juez validado e intervalos correctos; falta la corrección o la prueba pareada en alguna comparación.
+& Reporta exactitudes puntuales sin incertidumbre, o valida al juez sin usar el resultado.
+& Trata al juez como verdad, o concluye a partir de diferencias que el propio análisis muestra no significativas.\\
+\addlinespace[3pt]
+
+\textbf{Calibración y eficiencia (T3--T4)}
+& Tres señales de confianza con ECE, Brier y diagramas; curva riesgo--cobertura; frontera de Pareto; punto de amortización del ajuste.
+& Experimentos completos con una omisión (escalado de temperatura, una señal o la amortización).
+& Solo exactitud contra costo, o calibración con una sola señal y sin predicción selectiva.
+& Calibración y eficiencia ausentes o interpretadas de forma errónea.\\
+\addlinespace[3pt]
+
+\textbf{Análisis de fallas y generalización (T5--T6)}
+& Taxonomía con proporciones e intervalos; cuantifica la fuga y su efecto; separa especialidades vistas y no vistas y distingue conocimiento de estilo.
+& Análisis correcto, sin cuantificar la fuga o sin el experimento de especialidades.
+& Lista ejemplos de errores sin clasificarlos ni cuantificarlos.
+& Atribuye la mejora a ``razonamiento'' sin descartar formato, contaminación ni error del juez.\\
+\addlinespace[3pt]
+
+\textbf{Análisis de datos y evidencia}
+& Figuras legibles y bien elegidas (matriz de transferencia, confiabilidad, riesgo--cobertura, Pareto), incertidumbre reportada, cada afirmación rastreable al cuaderno.
+& Análisis sólido; las figuras comunican, con mejoras posibles en claridad o en el tratamiento de la incertidumbre.
+& Análisis adecuado pero superficial; faltan figuras o ejemplos cualitativos.
+& Análisis inconsistente con las cifras del cuaderno.\\
+\addlinespace[3pt]
+
+\textbf{Comunicación y recomendación}
+& Informe preciso dentro de 6 páginas; responde la pregunta central descartando con evidencia las otras dos opciones, considerando exactitud, calibración y costo, y reconoce sus límites.
+& Bien organizado y con recomendación fundada, con errores menores o límites tratados con poca profundidad.
+& Se entiende, pero la recomendación es genérica, se basa solo en exactitud o excede la extensión.
+& Desorganizado, sin recomendación o con errores graves que impiden la comprensión.\\
+\bottomrule
+\end{tabularx}
+
+\normalsize
+\vspace{1em}
+\noindent\textbf{Conversión a nota} (60\,\% de exigencia, $P$ = puntaje sobre 240):
+\[
+\text{Nota} =
+\begin{cases}
+1{,}0 + 3{,}0\,\dfrac{P}{144} & \text{si } P < 144,\\[8pt]
+4{,}0 + 3{,}0\,\dfrac{P-144}{96} & \text{si } P \geq 144.
+\end{cases}
+\]
+
+\vspace{0.4em}
+\noindent
+\begin{tabularx}{\textwidth}{@{}l *{8}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Puntaje} & 48 & 96 & 120 & \textbf{144} & 168 & 192 & 216 & \textbf{240}\\
+\textbf{Nota}    & 2{,}0 & 3{,}0 & 3{,}5 & \textbf{4{,}0} & 4{,}75 & 5{,}5 & 6{,}25 & \textbf{7{,}0}\\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.6em}
+\noindent
+\textbf{Descuentos:} \completar{\_\_ décimas} por día de atraso.
+
+% =====================================================================
+\section{Referencias}
+
+\begin{itemize}
+	\item Chen, J., Cai, Z., Ji, K., Wang, X., Liu, W., Wang, R., Hou, J. \& Wang, B. (2024). \emph{HuatuoGPT-o1, Towards Medical Complex Reasoning with LLMs}. arXiv:2412.18925.\\ \url{https://arxiv.org/abs/2412.18925}
+	\item Cobbe, K. et al. (2021). \emph{Training Verifiers to Solve Math Word Problems}. arXiv:2110.14168.
+	\item Jin, D., Pan, E., Oufattole, N., Weng, W.-H., Fang, H. \& Szolovits, P. (2021). \emph{What Disease Does This Patient Have? A Large-Scale Open Domain Question Answering Dataset from Medical Exams}. Applied Sciences, 11(14), 6421.
+	\item Wei, J. et al. (2022). \emph{Chain-of-Thought Prompting Elicits Reasoning in Large Language Models}. NeurIPS.
+	\item Wang, X. et al. (2023). \emph{Self-Consistency Improves Chain of Thought Reasoning in Language Models}. ICLR.
+	\item Zelikman, E., Wu, Y., Mu, J. \& Goodman, N. (2022). \emph{STaR: Bootstrapping Reasoning with Reasoning}. NeurIPS.
+	\item Hu, E.\,J. et al. (2022). \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR.
+	\item Dettmers, T., Pagnoni, A., Holtzman, A. \& Zettlemoyer, L. (2023). \emph{QLoRA: Efficient Finetuning of Quantized LLMs}. NeurIPS.
+	\item Shao, Z. et al. (2024). \emph{DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models}. arXiv:2402.03300.
+	\item Guo, C., Pleiss, G., Sun, Y. \& Weinberger, K.\,Q. (2017). \emph{On Calibration of Modern Neural Networks}. ICML.
+	\item Kadavath, S. et al. (2022). \emph{Language Models (Mostly) Know What They Know}. arXiv:2207.05221.
+	\item Geifman, Y. \& El-Yaniv, R. (2017). \emph{Selective Classification for Deep Neural Networks}. NeurIPS.
+	\item Zheng, L. et al. (2023). \emph{Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena}. NeurIPS Datasets and Benchmarks.
+	\item Rogan, W.\,J. \& Gladen, B. (1978). \emph{Estimating Prevalence from the Results of a Screening Test}. American Journal of Epidemiology, 107(1), 71--76.
+	\item Dietterich, T.\,G. (1998). \emph{Approximate Statistical Tests for Comparing Supervised Classification Learning Algorithms}. Neural Computation, 10(7), 1895--1923.
+\end{itemize}
+
+\vspace{1em}
+\hrule
+\vspace{0.4em}
+\noindent{\footnotesize\color{StanfordGray}
+Material del curso MDS221, Magíster en Data Science, Universidad Católica del Maule. El conjunto \texttt{medical-o1-\allowbreak verifiable-\allowbreak problem} se distribuye bajo licencia Apache-2.0; revise también las licencias de los modelos (Qwen, Llama) antes de redistribuir pesos ajustados.}
+
+\end{document}
