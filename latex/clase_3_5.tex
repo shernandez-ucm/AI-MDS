@@ -1,0 +1,1265 @@
+\documentclass[aspectratio=169, 10pt]{beamer}
+
+% ---------- Tema y colores ----------
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{frametitle continuation}{}
+
+\definecolor{StanfordRed}{RGB}{140,21,21}
+\definecolor{LightGray}{RGB}{240,240,240}
+\definecolor{AccentGreen}{RGB}{0,130,100}
+\definecolor{UCMBlue}{RGB}{4, 171, 226}
+\definecolor{UCMNavy}{RGB}{20, 65, 134}
+
+\definecolor{mitblue}{RGB}{20, 65, 134}
+\definecolor{mitgray}{RGB}{169, 169, 169}
+
+\setbeamercolor{frametitle}{fg=white, bg=UCMBlue}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{author}{fg=white}
+\setbeamercolor{institute}{fg=white!80}
+\setbeamercolor{structure}{fg=UCMBlue}
+\setbeamercolor{block title}{bg=UCMBlue!15!white, fg=UCMBlue}
+\setbeamercolor{block body}{bg=LightGray}
+\setbeamercolor{block title alerted}{bg=StanfordRed!15!white, fg=StanfordRed}
+\setbeamercolor{block body alerted}{bg=LightGray}
+\setbeamercolor{alerted text}{fg=UCMBlue}
+
+\setbeamerfont{frametitle}{series=\bfseries, size=\large}
+\setbeamerfont{title}{series=\bfseries, size=\LARGE}
+\setbeamerfont{block title}{series=\bfseries}
+
+% ---------- Paquetes ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[provide=*,spanish]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows, arrows.meta, shapes, shapes.geometric, positioning,
+	fit, calc, matrix, chains, decorations.pathreplacing,
+	backgrounds, shadows}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{multicol}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+\usepackage{fontawesome5}
+
+% ---------- Comandos útiles ----------
+\providecommand{\R}{\mathbb{R}}
+\newcommand{\Q}{\mathbf{Q}}
+\newcommand{\K}{\mathbf{K}}
+\newcommand{\Vm}{\mathbf{V}}
+\newcommand{\qv}{\mathbf{q}}
+\newcommand{\kv}{\mathbf{k}}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\softmax}{\mathrm{softmax}}
+\newcommand{\good}{{\color{AccentGreen}\faCheck}}
+\newcommand{\bad}{{\color{StanfordRed}\faTimes}}
+\newcommand{\tok}[1]{\texttt{<#1>}}
+
+\newcommand{\formula}[1]{%
+	\begin{tcolorbox}[colback=UCMBlue!8, colframe=UCMBlue, arc=4pt,
+		boxsep=2pt, left=6pt, right=6pt, top=3pt, bottom=3pt]
+		#1
+	\end{tcolorbox}
+}
+
+% bloque genérico para diagramas
+\tikzset{
+	box/.style={draw=UCMNavy, fill=mitblue!15, rounded corners=2pt, minimum height=0.6cm,
+		minimum width=2.6cm, font=\scriptsize, align=center},
+	smallbox/.style={draw=UCMNavy, fill=white, rounded corners=2pt, minimum height=0.5cm,
+		font=\scriptsize, align=center},
+	arr/.style={-{Stealth[length=2mm]}, thick, UCMNavy},
+}
+
+% ---------- Portada ----------
+\title{\textbf{Preentrenamiento: BERT y GPT}}
+\subtitle{Codificadores bidireccionales y modelos de lenguaje autorregresivos}
+\author{Sergio Hern\'andez, PhD\\ shernandez@ucm.cl}
+\institute{
+	\begin{tikzpicture}[scale=0.42, every node/.style={transform shape}]
+		\foreach \i/\y in {1/0,2/1,3/2}{\node[circle,draw=white,fill=white!20,minimum size=4mm] (i\i) at (0,\y){};}
+		\foreach \i/\y in {1/-0.5,2/0.5,3/1.5,4/2.5}{\node[circle,draw=white,fill=white!35,minimum size=4mm] (h\i) at (2,\y){};}
+		\foreach \i/\y in {1/0.5,2/1.5}{\node[circle,draw=white,fill=white!50,minimum size=4mm] (o\i) at (4,\y){};}
+		\foreach \a in {1,2,3}\foreach \b in {1,2,3,4}{\draw[white,opacity=0.5] (i\a)--(h\b);}
+		\foreach \a in {1,2,3,4}\foreach \b in {1,2}{\draw[white,opacity=0.5] (h\a)--(o\b);}
+	\end{tikzpicture}
+	\\ \textbf{Mag\'ister en Data Science --- Universidad Cat\'olica del Maule}}
+\date{}
+
+\begin{document}
+% --- Título ---
+{
+	\setbeamertemplate{background}{
+		\begin{tikzpicture}[remember picture, overlay]
+			\fill[UCMBlue] (current page.south west) rectangle (current page.north east);
+			\fill[UCMBlue!70!black, opacity=0.5]
+			(current page.south west) -- ++(0,3) -- ++(18,0) -- cycle;
+			\foreach \i in {1,...,40}{
+				\fill[white, opacity=0.04]
+				({random()*17}, {random()*10}) circle ({random()*0.3});
+			}
+		\end{tikzpicture}
+	}
+	\begin{frame}[plain]
+		\vspace{1.2cm}
+		\titlepage
+		\begin{tikzpicture}[remember picture, overlay]
+			\node[white, opacity=0.18, font=\fontsize{28}{28}\selectfont, anchor=south east]
+			at (current page.south east) [xshift=-0.6cm, yshift=0.5cm] {$p_\theta(x_t\mid x_{<t})$};
+		\end{tikzpicture}
+	\end{frame}
+}
+
+% =================================================================
+\section{Introducci\'on}
+
+\begin{frame}{¿D\'onde Estamos?}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Clase 3.4}
+				\small
+				\begin{itemize}
+					\item Atenci\'on: $\softmax(\Q\K^\top/\sqrt{d_k})\Vm$.
+					\item Auto-atenci\'on, m\'ascara causal, multi-cabeza.
+					\item Codificaci\'on posicional.
+					\item El Transformer: bloques de codificador y decodificador, Add \& Norm, FFN posicional.
+				\end{itemize}
+			\end{block}
+			\begin{alertblock}{Pregunta de hoy}
+				\small
+				¿C\'omo convertimos un Transformer en un modelo \textbf{reutilizable} que aprende el lenguaje a partir de texto sin etiquetas?
+			\end{alertblock}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Esta clase}
+				\footnotesize
+				\begin{enumerate}
+					\item Preentrenamiento y ajuste fino.
+					\item Representaciones dependientes del contexto: ELMo, GPT, BERT.
+					\item BERT: entrada, codificador, MLM y NSP.
+					\item BERT en la pr\'actica: preentrenamiento, ajuste fino, ModernBERT.
+					\item GPT desde cero: configuraci\'on, LayerNorm, GELU, atajos, bloque Transformer.
+					\item El modelo GPT-2 completo y conteo de par\'ametros.
+					\item Generaci\'on de texto.
+					\item BERT vs.\ GPT.
+				\end{enumerate}
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Contenido basado en \emph{Dive into Deep Learning} (d2l.ai), secs.\ 15.8--15.10 y 19.2, y en \emph{Build a Large Language Model From Scratch} (S.\ Raschka), cap.\ 4.}
+\end{frame}
+
+\begin{frame}{El Paradigma: Preentrenar y Luego Adaptar}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.88, transform shape]
+			\node[box, fill=mitgray!25, minimum width=3.0cm, minimum height=1.1cm] (d) at (0,0) {Texto sin etiquetas\\ (miles de millones\\ de palabras)};
+			\node[box, fill=UCMBlue!20, minimum width=3.0cm, minimum height=1.1cm] (p) at (4.4,0) {\textbf{Preentrenamiento}\\ autosupervisado\\ (caro, una vez)};
+			\node[box, fill=AccentGreen!20, minimum width=2.6cm, minimum height=1.1cm] (m) at (8.4,0) {Modelo base\\ $\theta_0$};
+			\node[box, fill=StanfordRed!15, draw=StanfordRed, minimum width=3.0cm, minimum height=1.1cm] (f) at (12.3,0) {\textbf{Ajuste fino}\\ pocos datos etiquetados\\ (barato, por tarea)};
+			\draw[arr] (d)--(p); \draw[arr] (p)--(m); \draw[arr] (m)--(f);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Autosupervisi\'on}
+				\small
+				Las etiquetas salen \textbf{del propio texto}: la palabra oculta (BERT) o la palabra siguiente (GPT). No hace falta anotaci\'on manual, por lo que el corpus puede ser enorme.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Analog\'ia con visi\'on}
+				\small
+				Es el mismo principio que el \emph{transfer learning} de la Unidad 2: una ResNet preentrenada en ImageNet se ajusta a una tarea nueva. Aqu\'i el ``ImageNet'' es el texto de la web.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{Representaciones Contextuales}
+
+\begin{frame}{De Representaciones Fijas a Contextuales}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Independiente del contexto}
+				\small
+				word2vec, GloVe (clase 3.2): un \'unico vector por palabra,
+				\[
+				\mathbf{e}=f(x).
+				\]
+				``a \textbf{crane} is flying'' (grulla) y ``a \textbf{crane} driver came'' (gr\'ua) reciben el \textbf{mismo} vector.
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Dependiente del contexto}
+				\small
+				La representaci\'on depende de la oraci\'on completa:
+				\[
+				\mathbf{e}=f\big(x,\ c(x)\big).
+				\]
+				Ejemplos: TagLM, CoVe, \textbf{ELMo}; luego GPT y BERT.
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vspace{0.2cm}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm]
+			\node[smallbox] (w) at (0,0) {crane};
+			\node[smallbox, fill=mitgray!25] (f1) at (2.4,0) {$f(x)$};
+			\node[smallbox, fill=mitgray!25, minimum width=1.6cm] (e1) at (4.6,0) {$\mathbf{e}$ \'unico};
+			\draw[arr] (w)--(f1); \draw[arr] (f1)--(e1);
+			\node[smallbox] (s1) at (7.6,0.45) {a \textbf{crane} is flying};
+			\node[smallbox] (s2) at (7.6,-0.45) {a \textbf{crane} driver came};
+			\node[smallbox, fill=UCMBlue!20] (f2) at (10.4,0) {$f(x,c(x))$};
+			\node[smallbox, fill=AccentGreen!20] (e2) at (12.6,0.45) {$\mathbf{e}_{\text{grulla}}$};
+			\node[smallbox, fill=StanfordRed!15] (e3) at (12.6,-0.45) {$\mathbf{e}_{\text{gr\'ua}}$};
+			\draw[arr] (s1.east)--(f2); \draw[arr] (s2.east)--(f2);
+			\draw[arr] (f2)--(e2.west); \draw[arr] (f2)--(e3.west);
+		\end{tikzpicture}
+	\end{center}
+\end{frame}
+
+\begin{frame}{ELMo, GPT y BERT}
+	\begin{center}
+		\small
+		\begin{tabular}{p{2.1cm}p{3.3cm}p{3.3cm}p{3.5cm}}
+			\toprule
+			& \textbf{ELMo} (2018) & \textbf{GPT} (2018) & \textbf{BERT} (2018)\\
+			\midrule
+			Red & biLSTM & Transformer decodificador & Transformer codificador\\
+			Contexto & bidireccional & solo izquierda $\to$ derecha & \textbf{bidireccional}\\
+			Uso posterior & \emph{features} congeladas para una arquitectura \textbf{espec\'ifica} por tarea & \textbf{agn\'ostico} a la tarea: se ajustan todos los par\'ametros & agn\'ostico: capa de salida nueva + ajuste de todos los par\'ametros\\
+			Resultados & mejora 6 tareas & mejora 9 de 12 tareas & mejora 11 tareas\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{alertblock}{Limitaciones}
+				\small
+				\bad\ ELMo: hay que dise\~nar una red para cada tarea.\\
+				\bad\ GPT: al predecir hacia adelante, cada token solo ``ve'' su izquierda.
+			\end{alertblock}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{BERT: lo mejor de ambos}
+				\small
+				\good\ Contexto bidireccional (como ELMo).\\
+				\good\ Cambios m\'inimos de arquitectura entre tareas (como GPT).
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{BERT}
+
+\begin{frame}[fragile]{BERT: Representaci\'on de la Entrada}
+	\begin{columns}[T]
+		\begin{column}{0.52\textwidth}
+			\small
+			\begin{itemize}
+				\item Texto \'unico: \tok{cls}\ tokens \tok{sep}
+				\item Par de textos: \tok{cls}\ tokens$_A$ \tok{sep}\ tokens$_B$ \tok{sep}
+				\item \tok{cls}: su salida resume la secuencia completa (clasificaci\'on).
+				\item \tok{sep}: separa los segmentos.
+				\item \textbf{Embedding de segmento} $\mathbf{e}_A$ o $\mathbf{e}_B$ para distinguir los dos textos.
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.46\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+def get_tokens_and_segments(tokens_a, tokens_b=None):
+    tokens = ['<cls>'] + tokens_a + ['<sep>']
+    segments = [0] * (len(tokens_a) + 2)
+    if tokens_b is not None:
+        tokens += tokens_b + ['<sep>']
+        segments += [1] * (len(tokens_b) + 1)
+    return tokens, segments
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+	\end{columns}
+	\formula{
+		\[
+		\mathbf{x}_i=\underbrace{\mathbf{E}_{\text{tok}}[x_i]}_{\text{token}}+\underbrace{\mathbf{E}_{\text{seg}}[s_i]}_{\text{segmento}}+\underbrace{\mathbf{E}_{\text{pos}}[i]}_{\text{posici\'on}}\in\R^{d},
+		\qquad s_i\in\{0,1\}
+		\]
+	}
+	\small
+	A diferencia del Transformer original, la codificaci\'on posicional de BERT es \textbf{aprendible} (como en ViT).
+\end{frame}
+
+\begin{frame}{BERT: Suma de Tres Embeddings}
+	\begin{center}
+		\begin{tikzpicture}[x=1.22cm,y=1cm]
+			\tikzset{emb/.style={draw=UCMNavy, rounded corners=2pt, minimum width=1.15cm, minimum height=0.55cm, font=\scriptsize}}
+			\node[font=\scriptsize\bfseries, anchor=east] at (-0.6,3.2) {Entrada};
+			\node[font=\scriptsize\bfseries, anchor=east] at (-0.6,2.3) {Token};
+			\node[font=\scriptsize\bfseries, anchor=east] at (-0.6,1.4) {Segmento};
+			\node[font=\scriptsize\bfseries, anchor=east] at (-0.6,0.5) {Posici\'on};
+			\foreach \w [count=\i from 0] in {<cls>,this,movie,is,great,<sep>,i,like,it,<sep>}{
+				\node[font=\scriptsize\ttfamily] at (\i,3.2) {\w};
+				\node[emb, fill=AccentGreen!20] at (\i,2.3) {$\mathbf{t}_{\i}$};
+				\ifnum\i<6
+					\node[emb, fill=UCMBlue!20] at (\i,1.4) {$\mathbf{e}_A$};
+				\else
+					\node[emb, fill=StanfordRed!15] at (\i,1.4) {$\mathbf{e}_B$};
+				\fi
+				\node[emb, fill=mitgray!25] at (\i,0.5) {$\mathbf{p}_{\i}$};
+				\node[font=\scriptsize] at (\i,1.85) {$+$};
+				\node[font=\scriptsize] at (\i,0.95) {$+$};
+			}
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\small
+			\begin{itemize}
+				\item \texttt{segment\_embedding = nn.Embedding(2, d)}: solo dos filas.
+				\item \texttt{pos\_embedding}: \texttt{nn.Parameter} de forma $(1,\ \texttt{max\_len},\ d)$.
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\small
+			\begin{itemize}
+				\item Las tres tablas son par\'ametros entrenables.
+				\item La suma entra a una pila de bloques \textbf{codificadores} (sin m\'ascara causal).
+			\end{itemize}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{El Codificador de BERT en PyTorch}
+	\begin{columns}[T]
+		\begin{column}{0.6\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class BERTEncoder(nn.Module):
+    def __init__(self, vocab_size, num_hiddens, ffn_num_hiddens,
+                 num_heads, num_blks, dropout, max_len=1000):
+        super().__init__()
+        self.token_embedding = nn.Embedding(vocab_size, num_hiddens)
+        self.segment_embedding = nn.Embedding(2, num_hiddens)
+        self.blks = nn.Sequential()
+        for i in range(num_blks):
+            self.blks.add_module(f"{i}", d2l.TransformerEncoderBlock(
+                num_hiddens, ffn_num_hiddens, num_heads, dropout, True))
+        self.pos_embedding = nn.Parameter(
+            torch.randn(1, max_len, num_hiddens))
+
+    def forward(self, tokens, segments, valid_lens):
+        X = self.token_embedding(tokens) + self.segment_embedding(segments)
+        X = X + self.pos_embedding[:, :X.shape[1], :]
+        for blk in self.blks:
+            X = blk(X, valid_lens)
+        return X
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.38\textwidth}
+			\begin{block}{Ejemplo de d2l}
+				\small
+				\texttt{vocab\_size}$=10000$, $d=768$, FFN $=1024$, 4 cabezas, 2 bloques, dropout $0.2$.
+				\smallskip
+
+				\texttt{tokens}: $(2, 8)$\\
+				\texttt{segments}:\\
+				{\scriptsize\texttt{[[0,0,0,0,1,1,1,1],}\\ \texttt{\ [0,0,0,1,1,1,1,1]]}}
+				\smallskip
+
+				Salida: \texttt{torch.Size([2, 8, 768])}
+			\end{block}
+			\small
+			Un vector de dimensi\'on $d$ \textbf{por token}, que ya incorpora el contexto de toda la secuencia.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Tarea 1: Modelo de Lenguaje Enmascarado (MLM)}
+	\small
+	Un modelo izquierda$\to$derecha no puede usar el contexto derecho. BERT, en cambio, \textbf{oculta} tokens y los predice a partir de \textbf{ambos} lados.
+	\formula{
+		\small
+		\[
+		\mathcal{L}_{\text{MLM}}=-\frac{1}{|\mathcal{M}|}\sum_{i\in\mathcal{M}}\log p_\theta\big(x_i\mid \tilde{\mathbf{x}}\big),
+		\qquad \mathcal{M}=\text{posiciones seleccionadas},\ \tilde{\mathbf{x}}=\text{entrada corrompida}
+		\]
+	}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			Se selecciona al azar el \textbf{15\%} de los tokens. Para cada uno:
+			\begin{itemize}
+				\item 80\%: se reemplaza por \tok{mask}\\ {\scriptsize ``this movie is great'' $\to$ ``this movie is \tok{mask}''}
+				\item 10\%: token \textbf{aleatorio}\\ {\scriptsize ``this movie is great'' $\to$ ``this movie is drink''}
+				\item 10\%: \textbf{sin cambio}\\ {\scriptsize ``this movie is great'' $\to$ ``this movie is great''}
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{¿Por qu\'e no siempre \tok{mask}?}
+				\small
+				\tok{mask} nunca aparece en el ajuste fino. Si el modelo solo aprendiera a predecir en las posiciones \tok{mask}, habr\'ia un desajuste entre preentrenamiento y uso. El ruido 10/10 obliga a mantener una buena representaci\'on de \textbf{todos} los tokens.
+			\end{block}
+			\scriptsize
+			Medido en d2l sobre $10^6$ tokens: seleccionados $0.1506$; de ellos \tok{mask} $0.7982$, aleatorio $0.1008$, sin cambio $0.1011$.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{MLM en PyTorch: Predecir Solo en las Posiciones Seleccionadas}
+	\begin{columns}[T]
+		\begin{column}{0.56\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class MaskLM(nn.Module):
+    def __init__(self, vocab_size, num_hiddens):
+        super().__init__()
+        self.mlp = nn.Sequential(
+            nn.LazyLinear(num_hiddens), nn.ReLU(),
+            nn.LayerNorm(num_hiddens),
+            nn.LazyLinear(vocab_size))
+
+    def forward(self, X, pred_positions):
+        num_pred = pred_positions.shape[1]
+        pred_positions = pred_positions.reshape(-1)
+        batch_size = X.shape[0]
+        batch_idx = torch.arange(0, batch_size)
+        batch_idx = torch.repeat_interleave(batch_idx, num_pred)
+        masked_X = X[batch_idx, pred_positions]
+        masked_X = masked_X.reshape((batch_size, num_pred, -1))
+        return self.mlp(masked_X)
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.42\textwidth}
+			\small
+			\begin{itemize}
+				\item MLP de una capa oculta sobre la salida del codificador.
+				\item Solo se \emph{re\'unen} (\emph{gather}) las posiciones a predecir: no se calcula softmax sobre todos los tokens.
+				\item Ejemplo: \texttt{mlm\_positions} $=$ \texttt{[[1,5,2],[6,1,5]]}\\
+				$\Rightarrow$ \texttt{mlm\_Y\_hat}: $(2,\,3,\,10000)$.
+				\item P\'erdida: entrop\'ia cruzada, 6 valores (2 secuencias $\times$ 3 posiciones).
+			\end{itemize}
+			\begin{alertblock}{Nota}
+				\scriptsize
+				d2l usa ReLU; el BERT original usa \textbf{GELU} (la veremos en GPT).
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Tarea 2: Predicci\'on de la Oraci\'on Siguiente (NSP)}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\small
+			MLM no modela la \textbf{relaci\'on entre dos textos}, clave en inferencia l\'ogica o preguntas y respuestas.
+			\begin{itemize}
+				\item 50\%: la oraci\'on $B$ \textbf{s\'i} sigue a $A$ en el corpus (\texttt{True}).
+				\item 50\%: $B$ es una oraci\'on aleatoria del corpus (\texttt{False}).
+				\item Clasificador binario (\texttt{LazyLinear(2)}) sobre la salida de \tok{cls}, tras una capa oculta con $\tanh$.
+			\end{itemize}
+			\formula{
+				\small
+				\[
+				\mathcal{L}=\mathcal{L}_{\text{MLM}}+\mathcal{L}_{\text{NSP}}
+				\]
+			}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm, scale=0.88, transform shape]
+					\foreach \w [count=\i from 0] in {<cls>,the,<mask>,sat,<sep>,it,slept,<sep>}{
+						\node[font=\tiny\ttfamily] (t\i) at (\i*0.75,0) {\w};
+						\draw[arr, thin] (t\i.north)--(\i*0.75,0.75);
+					}
+					\node[box, minimum width=6.0cm, fill=UCMBlue!20] at (2.625,1.1) {Codificador BERT ($L$ bloques)};
+					\draw[decorate, decoration={brace, mirror, amplitude=3pt}, UCMNavy] (-0.3,-0.25)--(3.3,-0.25) node[midway, below=2pt, font=\tiny]{segmento $A$};
+					\draw[decorate, decoration={brace, mirror, amplitude=3pt}, StanfordRed] (3.45,-0.25)--(5.55,-0.25) node[midway, below=2pt, font=\tiny]{segmento $B$};
+					\node[smallbox, fill=StanfordRed!15, draw=StanfordRed] (nsp) at (0,2.5) {NSP: ¿$B$ sigue a $A$?};
+					\node[smallbox, fill=AccentGreen!20] (mlm) at (2.8,2.5) {MLM: \emph{cat}};
+					\draw[arr] (0,1.42)--(nsp.south);
+					\draw[arr] (1.5,1.42)--(mlm.south west);
+				\end{tikzpicture}
+			\end{center}
+			\scriptsize
+			Ambas etiquetas se generan \textbf{autom\'aticamente} desde el corpus: no hay anotaci\'on manual.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{El Modelo BERT Completo y sus Tama\~nos}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{\texttt{BERTModel}}
+				\small
+				\begin{itemize}
+					\item \texttt{encoder}: \texttt{BERTEncoder}.
+					\item \texttt{hidden}: \texttt{Linear} + $\tanh$ sobre \tok{cls}.
+					\item \texttt{mlm}: \texttt{MaskLM}.
+					\item \texttt{nsp}: \texttt{NextSentencePred}.
+				\end{itemize}
+				Devuelve (\texttt{encoded\_X}, \texttt{mlm\_Y\_hat}, \texttt{nsp\_Y\_hat}).
+			\end{block}
+			\begin{block}{Datos de preentrenamiento}
+				\small
+				BookCorpus (800 millones de palabras) + Wikipedia en ingl\'es (2\,500 millones). Vocabulario WordPiece de 30\,000 tokens; largo m\'aximo 512.
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{center}
+				\small
+				\begin{tabular}{lcc}
+					\toprule
+					& BERT\textsubscript{BASE} & BERT\textsubscript{LARGE}\\
+					\midrule
+					Bloques $L$ & 12 & 24\\
+					Dimensi\'on $d$ & 768 & 1024\\
+					Cabezas $h$ & 12 & 16\\
+					Par\'ametros & $\approx$110\,M & $\approx$340\,M\\
+					\bottomrule
+				\end{tabular}
+			\end{center}
+			\begin{alertblock}{Ojo con la escala}
+				\small
+				BERT\textsubscript{BASE} tiene la misma forma que GPT-2 \emph{small} ($L=12$, $d=768$, $h=12$): la diferencia est\'a en la \textbf{m\'ascara de atenci\'on} y el \textbf{objetivo}, no en el tama\~no.
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Preentrenamiento en Miniatura (d2l, WikiText-2)}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Datos}
+				\small
+				\begin{itemize}
+					\item Cada l\'inea es un p\'arrafo; se separa en oraciones por `` . ''; se conservan p\'arrafos con $\ge 2$ oraciones.
+					\item Vocabulario con \texttt{min\_freq=5} y reservados \tok{pad}, \tok{mask}, \tok{cls}, \tok{sep}: 20\,256 tokens.
+					\item \texttt{batch\_size}$=512$, \texttt{max\_len}$=64$; $\approx 0.15\cdot 64\approx 10$ posiciones MLM por secuencia.
+					\item Pares con $|A|+|B|+3>\texttt{max\_len}$ se descartan (1 \tok{cls} + 2 \tok{sep}).
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Modelo y entrenamiento}
+				\small
+				2 bloques, $d=128$, FFN $=256$, 2 cabezas, dropout $0.2$; Adam, lr $=0.01$, \textbf{50 pasos}.
+				\smallskip
+
+				\texttt{MLM loss 5.885, NSP loss 0.760}
+			\end{block}
+			\begin{block}{P\'erdida MLM con pesos}
+				\small
+				Las posiciones de relleno tienen peso 0:
+				\[
+				\mathcal{L}_{\text{MLM}}=\frac{\sum_i w_i\,\ell_i}{\sum_i w_i+10^{-8}}
+				\]
+			\end{block}
+			\scriptsize
+			¿Por qu\'e la p\'erdida MLM es mucho mayor que la NSP? (Ejercicio.)
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Representaciones Contextuales: el Ejemplo ``crane''}
+	Tras el preentrenamiento, \texttt{get\_bert\_encoding} entrega un vector por token ($d=128$ en el modelo peque\~no):
+	\begin{center}
+		\small
+		\begin{tabular}{p{4.6cm}cc}
+			\toprule
+			Entrada & Forma de la salida & Primeros 3 valores de ``crane''\\
+			\midrule
+			\tok{cls}\ a \textbf{crane} is flying \tok{sep} & $(1,\,6,\,128)$ & $[0.8414,\ 1.4830,\ 0.8226]$\\
+			\tok{cls}\ a \textbf{crane} driver came \tok{sep}\ he just left \tok{sep} & $(1,\,10,\,128)$ & $[0.0430,\ 1.6132,\ 0.0437]$\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Interpretaci\'on}
+				\small
+				El \textbf{mismo} token obtiene vectores \textbf{distintos} seg\'un el contexto: es exactamente $f(x,c(x))$.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Usos de la salida}
+				\small
+				\tok{cls} $\to$ representaci\'on de la secuencia o del par.\\
+				Token $i$ $\to$ representaci\'on de ese token (etiquetado).
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Valores del cuaderno PyTorch de d2l (sec.\ 15.10); dependen de la semilla y del hardware.}
+\end{frame}
+
+\begin{frame}{Ajuste Fino de BERT}
+	Se agrega una capa de salida \textbf{nueva} (desde cero) y se ajustan \textbf{todos} los par\'ametros preentrenados.
+	\begin{center}
+		\small
+		\begin{tabular}{p{3.6cm}p{4.2cm}p{4.4cm}}
+			\toprule
+			Tarea & Entrada & Salida usada\\
+			\midrule
+			Clasificaci\'on de un texto & \tok{cls}\ texto \tok{sep} & \tok{cls} $\to$ MLP $\to$ clase (p.\ ej.\ sentimiento)\\
+			Clasificaci\'on de pares & \tok{cls}\ premisa \tok{sep}\ hip\'otesis \tok{sep} & \tok{cls} $\to$ implica / neutral / contradice\\
+			Etiquetado de tokens & \tok{cls}\ texto \tok{sep} & cada token $\to$ etiqueta (NER)\\
+			Preguntas y respuestas & \tok{cls}\ pregunta \tok{sep}\ pasaje \tok{sep} & cada token del pasaje $\to$ ¿inicio? ¿fin?\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{block}{Receta t\'ipica (d2l, sec.\ 19.2)}
+		\small
+		AdamW con \emph{weight decay} 0.01, lote 32, calentamiento lineal del 10\% y luego decaimiento lineal, recorte de gradiente en norma 1; se elige la tasa de aprendizaje en una grilla ($2\cdot10^{-5}$ a $1.5\cdot10^{-4}$).
+	\end{block}
+\end{frame}
+
+\begin{frame}{BERT Hoy: ModernBERT y ¿Codificador o Decodificador?}
+	\begin{columns}[T]
+		\begin{column}{0.44\textwidth}
+			\begin{block}{ModernBERT-base (2024)}
+				\small
+				\begin{itemize}
+					\item 22 bloques, $d=768$, 12 cabezas; 149\,M par\'ametros.
+					\item Contexto de 8\,192 posiciones: atenci\'on local (ventana de 128) y global cada tercer bloque.
+					\item Sigue siendo un codificador entrenado con MLM 80/10/10; sin NSP ni embeddings de segmento.
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.54\textwidth}
+			\begin{block}{MNLI (inferencia, 3 clases), d2l sec.\ 19.2}
+				\scriptsize
+				\setlength{\tabcolsep}{3pt}
+				\begin{tabular}{lccc}
+					\toprule
+					Modelo & Ejemplos & Exactitud & ms / 1000\\
+					\midrule
+					ModernBERT ajustado & 16\,000 & 0.839 & 446\\
+					Qwen3-1.7B, 8 \emph{shots} & 8 & 0.631 & 48\,037\\
+					\bottomrule
+				\end{tabular}
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vspace{0.2cm}
+	\begin{alertblock}{Lecci\'on}
+		\small
+		Para \textbf{clasificar} o \textbf{etiquetar} con datos etiquetados disponibles, un codificador peque\~no ajustado sigue siendo m\'as exacto y $\sim$100 veces m\'as r\'apido que un decodificador con \emph{prompting}. Los decodificadores ganan cuando hay que \textbf{generar} texto o casi no hay etiquetas.
+	\end{alertblock}
+\end{frame}
+
+% =================================================================
+\section{GPT: Arquitectura}
+
+\begin{frame}{GPT: Modelado de Lenguaje Autorregresivo}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			Se factoriza la probabilidad de un texto con la regla de la cadena:
+			\formula{
+				\small
+				\[
+				p_\theta(x_1,\dots,x_T)=\prod_{t=1}^{T}p_\theta(x_t\mid x_{<t})
+				\]
+				\[
+				\mathcal{L}=-\frac1T\sum_{t=1}^{T}\log p_\theta(x_t\mid x_{<t})
+				\]
+			}
+			\small
+			\begin{itemize}
+				\item Solo decodificador, \textbf{sin} atenci\'on codificador--decodificador.
+				\item \textbf{M\'ascara causal} (clase 3.4): el token $t$ solo atiende a $\le t$.
+				\item Un paso hacia adelante produce las $T$ predicciones en paralelo.
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Entrada y objetivo: desplazar un token}
+				\begin{center}
+					\begin{tikzpicture}[x=1.3cm,y=1cm]
+						\foreach \w [count=\i from 0] in {Every,effort,moves}{
+							\node[smallbox, minimum width=1.15cm] (i\i) at (\i,0) {\w};
+						}
+						\foreach \w [count=\i from 0] in {effort,moves,you}{
+							\node[smallbox, fill=AccentGreen!20, minimum width=1.15cm] (o\i) at (\i,1.3) {\w};
+							\draw[arr] (i\i)--(o\i);
+						}
+						\node[font=\tiny, anchor=east] at (-0.55,0) {entrada};
+						\node[font=\tiny, anchor=east] at (-0.55,1.3) {objetivo};
+					\end{tikzpicture}
+				\end{center}
+				\small
+				Cada posici\'on es un ejemplo de entrenamiento: en ``Every effort moves'' el modelo debe predecir \emph{effort}, \emph{moves} y \emph{you}.
+			\end{block}
+			\small
+			GPT-2 (1.5\,B par\'ametros) y GPT-3 (\emph{few-shot} en contexto) usan este mismo objetivo; solo cambia la escala.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Construyendo GPT-2 Desde Cero: Configuraci\'on}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+GPT_CONFIG_124M = {
+    "vocab_size": 50257,     # vocabulario BPE
+    "context_length": 1024,  # largo de contexto
+    "emb_dim": 768,          # dimension d
+    "n_heads": 12,           # cabezas de atencion
+    "n_layers": 12,          # bloques Transformer
+    "drop_rate": 0.1,        # dropout
+    "qkv_bias": False        # sesgo en W_q, W_k, W_v
+}
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.5\textwidth}
+			\small
+			\begin{itemize}
+				\item El GPT-2 m\'as peque\~no (124\,M par\'ametros; el art\'iculo dec\'ia 117\,M).
+				\item \textbf{Tokenizador BPE} de GPT-2 (\texttt{tiktoken}): 50\,257 subpalabras.
+				\item \texttt{context\_length}: tama\~no de la tabla de embeddings posicionales \textbf{aprendibles}.
+				\item Usamos \texttt{MultiHeadAttention} de la clase 3.4 con $d_\text{in}=d_\text{out}=768$.
+			\end{itemize}
+			\begin{block}{Tokenizaci\'on}
+				\scriptsize
+				\texttt{"Every effort moves you"} $\to$ \texttt{[6109, 3626, 6100, 345]}\\
+				\texttt{"Every day holds a"} \hspace{0.55em}$\to$ \texttt{[6109, 1110, 6622, 257]}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Arquitectura GPT: Vista General}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.92, transform shape]
+			\node[smallbox] (in) at (0,0) {ids\\ $(b,T)$};
+			\node[box, fill=AccentGreen!20, minimum width=2.2cm] (te) at (2.4,0.45) {Emb.\ token\\ $50257\times768$};
+			\node[box, fill=AccentGreen!20, minimum width=2.2cm] (pe) at (2.4,-0.6) {Emb.\ posici\'on\\ $1024\times768$};
+			\node[circle, draw=UCMNavy, inner sep=1pt, font=\scriptsize] (plus) at (4.2,0) {$+$};
+			\node[smallbox, fill=mitgray!25] (d) at (5.3,0) {Dropout};
+			\node[box, fill=UCMBlue!20, minimum width=2.5cm, minimum height=1.0cm] (tb) at (7.6,0) {\textbf{Bloque Transformer}\\ $\times\,12$};
+			\node[smallbox, fill=mitgray!25] (ln) at (9.9,0) {LayerNorm\\ final};
+			\node[smallbox, fill=StanfordRed!15, draw=StanfordRed] (out) at (11.8,0) {Lineal\\ $768\to50257$};
+			\node[smallbox] (lg) at (13.6,0) {logits\\ $(b,T,V)$};
+			\draw[arr] (in.east)--(te.west); \draw[arr] (in.east)--(pe.west);
+			\draw[arr] (te.east)--(plus); \draw[arr] (pe.east)--(plus);
+			\draw[arr] (plus)--(d); \draw[arr] (d)--(tb); \draw[arr] (tb)--(ln); \draw[arr] (ln)--(out); \draw[arr] (out)--(lg);
+			% detalle del bloque
+			\begin{scope}[yshift=-2.6cm]
+				\node[font=\scriptsize\bfseries, UCMNavy, anchor=west] at (-0.4,0.9) {Interior del bloque (pre-LN):};
+				\node[smallbox] (x) at (0,0) {$\mathbf{X}$};
+				\node[smallbox, fill=mitgray!25] (n1) at (1.6,0) {LayerNorm};
+				\node[smallbox, fill=UCMBlue!20] (a) at (3.6,0) {MHA causal};
+				\node[smallbox, fill=mitgray!25] (d1) at (5.4,0) {Dropout};
+				\node[circle, draw=UCMNavy, inner sep=1pt, font=\scriptsize] (p1) at (6.6,0) {$+$};
+				\node[smallbox, fill=mitgray!25] (n2) at (7.8,0) {LayerNorm};
+				\node[smallbox, fill=UCMBlue!20] (f) at (9.6,0) {FFN (GELU)};
+				\node[smallbox, fill=mitgray!25] (d2) at (11.3,0) {Dropout};
+				\node[circle, draw=UCMNavy, inner sep=1pt, font=\scriptsize] (p2) at (12.5,0) {$+$};
+				\node[smallbox] (y) at (13.6,0) {$\mathbf{Y}$};
+				\foreach \a/\b in {x/n1,n1/a,a/d1,d1/p1,p1/n2,n2/f,f/d2,d2/p2,p2/y}{\draw[arr] (\a)--(\b);}
+				\draw[arr, AccentGreen] (x.south) -- ++(0,-0.5) -| (p1.south);
+				\draw[arr, AccentGreen] (p1.north) -- ++(0,0.5) -| (p2.north);
+				\node[font=\tiny, AccentGreen] at (3.3,-0.95) {atajo (residual)};
+			\end{scope}
+		\end{tikzpicture}
+	\end{center}
+	\small
+	Componentes que faltan respecto de la clase 3.4: \textbf{LayerNorm}, \textbf{GELU}/FFN, \textbf{atajos} y el ensamblaje. Los construimos uno por uno.
+\end{frame}
+
+\begin{frame}{Prototipo: \texttt{DummyGPTModel}}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\small
+			Antes de implementar las piezas, un esqueleto con marcadores de posici\'on:
+			\begin{itemize}
+				\item \texttt{DummyTransformerBlock} y \texttt{DummyLayerNorm} devuelven su entrada sin cambios.
+				\item Embeddings, dropout y la capa de salida s\'i son reales.
+				\item Sirve para fijar las \textbf{formas} de los tensores de punta a punta.
+			\end{itemize}
+			\begin{block}{Resultado}
+				\small
+				Lote de 2 textos de 4 tokens:\\
+				\texttt{Output shape: torch.Size([2, 4, 50257])}
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\node[smallbox] (a) at (0,3) {$(2,\,4)$ ids};
+					\node[smallbox, fill=AccentGreen!20] (b) at (0,2) {$(2,\,4,\,768)$ embeddings};
+					\node[smallbox, fill=UCMBlue!20] (c) at (0,1) {$(2,\,4,\,768)$ bloques};
+					\node[smallbox, fill=StanfordRed!15, draw=StanfordRed] (d) at (0,0) {$(2,\,4,\,50257)$ logits};
+					\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d);
+				\end{tikzpicture}
+			\end{center}
+			\small
+			Cada fila de logits es una puntuaci\'on para \textbf{cada} token del vocabulario: el candidato a ``siguiente token''.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Normalizaci\'on de Capa (LayerNorm)}
+	\formula{
+		\small
+		\[
+		\mu=\frac1d\sum_{j=1}^{d}x_j,\qquad \sigma^2=\frac1d\sum_{j=1}^{d}(x_j-\mu)^2,\qquad
+		\mathrm{LN}(\mathbf{x})=\boldsymbol\gamma\odot\frac{\mathbf{x}-\mu}{\sqrt{\sigma^2+\varepsilon}}+\boldsymbol\beta
+		\]
+	}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class LayerNorm(nn.Module):
+    def __init__(self, emb_dim):
+        super().__init__()
+        self.eps = 1e-5
+        self.scale = nn.Parameter(torch.ones(emb_dim))
+        self.shift = nn.Parameter(torch.zeros(emb_dim))
+
+    def forward(self, x):
+        mean = x.mean(dim=-1, keepdim=True)
+        var = x.var(dim=-1, keepdim=True, unbiased=False)
+        norm_x = (x - mean) / torch.sqrt(var + self.eps)
+        return self.scale * norm_x + self.shift
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\footnotesize
+			\begin{itemize}
+				\item Normaliza sobre la \textbf{\'ultima dimensi\'on} (las $d$ caracter\'isticas de cada token), no sobre el lote.
+				\item $\boldsymbol\gamma$ (\texttt{scale}) y $\boldsymbol\beta$ (\texttt{shift}) son entrenables; parten como la identidad.
+				\item \texttt{unbiased=False}: divide por $d$, como el GPT-2 original (compatibilidad con sus pesos).
+			\end{itemize}
+			\begin{block}{Ejemplo: salida de \texttt{Linear(5,6)+ReLU}}
+				\scriptsize
+				Antes: medias $[0.1324,\ 0.2170]$, varianzas $[0.0231,\ 0.0398]$.\\
+				Despu\'es: medias $[0.0000,\ 0.0000]$, varianzas $[0.9995,\ 0.9997]$ ($\neq 1$ por $\varepsilon$).
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Activaci\'on GELU y Red Feed-Forward}
+	\formula{
+		\small
+		\[
+		\mathrm{GELU}(x)=x\,\Phi(x)\approx\tfrac12x\Big(1+\tanh\!\Big[\sqrt{\tfrac{2}{\pi}}\big(x+0.044715\,x^3\big)\Big]\Big)
+		\]
+	}
+	\vspace{-0.2cm}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{center}
+				\begin{tikzpicture}
+					\begin{axis}[width=\textwidth, height=3.6cm, domain=-3:3, samples=120,
+						legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west},
+						tick label style={font=\tiny}, label style={font=\scriptsize}, xlabel={$x$}]
+						\addplot[thick, UCMNavy] {0.5*x*(1+tanh(sqrt(2/pi)*(x+0.044715*x^3)))};
+						\addplot[thick, StanfordRed, dashed] {max(0,x)};
+						\legend{GELU, ReLU}
+					\end{axis}
+				\end{tikzpicture}
+			\end{center}
+			{\scriptsize $\Phi$: funci\'on de distribuci\'on de la normal est\'andar. GPT-2 usa la aproximaci\'on con $\tanh$.}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{¿Por qu\'e GELU?}
+				\small
+				Suave en todo $\R$ y con gradiente \textbf{no nulo} para entradas negativas (salvo cerca de $x\approx-0.75$): las neuronas no ``mueren'' como con ReLU.
+			\end{block}
+			\begin{block}{\texttt{FeedForward}: expandir y contraer}
+				\small
+				\[
+				768\xrightarrow{\ \text{Linear}\ }3072\xrightarrow{\ \text{GELU}\ }3072\xrightarrow{\ \text{Linear}\ }768
+				\]
+				Es el FFN posicional de la clase 3.4 con $d_\text{ff}=4d$. Entrada y salida: $(2,\,3,\,768)$.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Conexiones de Atajo: Evitar que el Gradiente Desaparezca}
+	\begin{columns}[T]
+		\begin{column}{0.44\textwidth}
+			\small
+			Red de 5 capas \texttt{Linear}+GELU, tama\~nos $[3,3,3,3,3,1]$; con atajos, cada capa calcula $\mathbf{x}+f(\mathbf{x})$ (si las formas coinciden). Se imprime la media de $|\nabla_{\mathbf{W}}\mathcal{L}|$ por capa.
+			\begin{center}
+				\scriptsize
+				\begin{tabular}{lcc}
+					\toprule
+					Capa & Sin atajos & Con atajos\\
+					\midrule
+					0 & 0.00020 & 0.2217\\
+					1 & 0.00012 & 0.2069\\
+					2 & 0.00072 & 0.3290\\
+					3 & 0.00140 & 0.2666\\
+					4 & 0.00505 & 1.3259\\
+					\bottomrule
+				\end{tabular}
+			\end{center}
+		\end{column}
+		\begin{column}{0.54\textwidth}
+			\begin{center}
+				\begin{tikzpicture}
+					\begin{axis}[width=\textwidth, height=4.6cm, ybar, bar width=6pt, ymode=log, log origin=infty,
+						ymin=5e-5, ymax=5, xtick={0,1,2,3,4}, xlabel={capa}, ylabel={media $|\nabla|$ (log)},
+						legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west},
+						tick label style={font=\tiny}, label style={font=\scriptsize}]
+						\addplot[fill=StanfordRed!60, draw=StanfordRed] coordinates {(0,0.000202) (1,0.000120) (2,0.000715) (3,0.001399) (4,0.005050)};
+						\addplot[fill=UCMBlue!70, draw=UCMNavy] coordinates {(0,0.2217) (1,0.2069) (2,0.3290) (3,0.2666) (4,1.3259)};
+						\legend{sin atajos, con atajos}
+					\end{axis}
+				\end{tikzpicture}
+			\end{center}
+			\small
+			Sin atajos, el gradiente de la primera capa es $\sim$1000 veces menor: \textbf{desvanecimiento}. Con atajos, $\partial(\mathbf{x}+f(\mathbf{x}))/\partial\mathbf{x}=\mathbf{I}+\partial f/\partial\mathbf{x}$ deja pasar el gradiente (como en ResNet, Unidad 2).
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{El Bloque Transformer de GPT}
+	\begin{columns}[T]
+		\begin{column}{0.56\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class TransformerBlock(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.att = MultiHeadAttention(
+            d_in=cfg["emb_dim"], d_out=cfg["emb_dim"],
+            context_length=cfg["context_length"],
+            num_heads=cfg["n_heads"], dropout=cfg["drop_rate"],
+            qkv_bias=cfg["qkv_bias"])
+        self.ff = FeedForward(cfg)
+        self.norm1 = LayerNorm(cfg["emb_dim"])
+        self.norm2 = LayerNorm(cfg["emb_dim"])
+        self.drop_shortcut = nn.Dropout(cfg["drop_rate"])
+
+    def forward(self, x):
+        shortcut = x                      # sub-bloque de atencion
+        x = self.drop_shortcut(self.att(self.norm1(x)))
+        x = x + shortcut
+        shortcut = x                      # sub-bloque feed-forward
+        x = self.drop_shortcut(self.ff(self.norm2(x)))
+        return x + shortcut
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.42\textwidth}
+			\formula{
+				\small
+				\[
+				\mathbf{Z}'=\mathbf{Z}+\mathrm{Drop}\big(\mathrm{MHA}_{\text{causal}}(\mathrm{LN}(\mathbf{Z}))\big)
+				\]
+				\[
+				\mathbf{Z}''=\mathbf{Z}'+\mathrm{Drop}\big(\mathrm{FFN}(\mathrm{LN}(\mathbf{Z}'))\big)
+				\]
+			}
+			\small
+			\begin{itemize}
+				\item \textbf{Pre-LN}: la norma va \emph{antes} de cada subcapa, como en ViT (clase 3.4); el Transformer original era post-LN.
+				\item El bloque \textbf{no cambia la forma}: $(2,4,768)\to(2,4,768)$; por eso se pueden apilar 12.
+			\end{itemize}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{El Modelo GPT Completo}
+	\begin{columns}[T]
+		\begin{column}{0.58\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class GPTModel(nn.Module):
+    def __init__(self, cfg):
+        super().__init__()
+        self.tok_emb = nn.Embedding(cfg["vocab_size"], cfg["emb_dim"])
+        self.pos_emb = nn.Embedding(cfg["context_length"], cfg["emb_dim"])
+        self.drop_emb = nn.Dropout(cfg["drop_rate"])
+        self.trf_blocks = nn.Sequential(
+            *[TransformerBlock(cfg) for _ in range(cfg["n_layers"])])
+        self.final_norm = LayerNorm(cfg["emb_dim"])
+        self.out_head = nn.Linear(cfg["emb_dim"], cfg["vocab_size"],
+                                  bias=False)
+
+    def forward(self, in_idx):
+        batch_size, seq_len = in_idx.shape
+        tok_embeds = self.tok_emb(in_idx)
+        pos_embeds = self.pos_emb(
+            torch.arange(seq_len, device=in_idx.device))
+        x = self.drop_emb(tok_embeds + pos_embeds)
+        x = self.trf_blocks(x)
+        x = self.final_norm(x)
+        return self.out_head(x)          # logits (b, T, vocab)
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.4\textwidth}
+			\small
+			\begin{itemize}
+				\item Comp\'arelo con BERT: \textbf{sin} embedding de segmento ni \tok{cls}; la cabeza de salida predice el siguiente token en \textbf{todas} las posiciones.
+				\item \texttt{pos\_emb} es un \texttt{nn.Embedding} indexado por $0,\dots,T-1$: posiciones aprendibles.
+				\item \texttt{final\_norm}: necesaria con pre-LN, pues la salida del \'ultimo bloque no est\'a normalizada.
+			\end{itemize}
+			\begin{block}{Prueba}
+				\scriptsize
+				\texttt{Output shape: torch.Size([2, 4, 50257])}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{¿Cu\'antos Par\'ametros Tiene GPT-2 ``124M''?}
+	\begin{columns}[T]
+		\begin{column}{0.55\textwidth}
+			\begin{center}
+				\small
+				\begin{tabular}{lr}
+					\toprule
+					Componente & Par\'ametros\\
+					\midrule
+					Emb.\ token $50257\times768$ & 38\,597\,376\\
+					Emb.\ posici\'on $1024\times768$ & 786\,432\\
+					\quad MHA: $4\cdot768^2+768$ & 2\,360\,064\\
+					\quad FFN: $2\cdot768\cdot3072+3072+768$ & 4\,722\,432\\
+					\quad 2 LayerNorm: $2\cdot2\cdot768$ & 3\,072\\
+					12 bloques $\times$ 7\,085\,568 & 85\,026\,816\\
+					LayerNorm final & 1\,536\\
+					Cabeza de salida $768\times50257$ & 38\,597\,376\\
+					\midrule
+					\textbf{Total} & \textbf{163\,009\,536}\\
+					\bottomrule
+				\end{tabular}
+			\end{center}
+		\end{column}
+		\begin{column}{0.43\textwidth}
+			\begin{block}{\emph{Weight tying}}
+				\small
+				El GPT-2 original \textbf{comparte} la matriz de embeddings de token con la cabeza de salida (ambas $50257\times768$):
+				\[
+				163\,009\,536-38\,597\,376=124\,412\,160
+				\]
+				De ah\'i el nombre ``124M''. Raschka no las comparte (entrena mejor) y lo retoma al cargar los pesos de OpenAI.
+			\end{block}
+			\begin{block}{Memoria}
+				\small
+				$163\cdot10^6\times4$ bytes (float32) $\approx$ 621.83\,MiB, solo para los pesos.
+			\end{block}
+			\scriptsize
+			$\approx$ 30\% de los par\'ametros est\'an en el vocabulario de entrada y salida.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{La Familia GPT-2}
+	\begin{center}
+		\small
+		\begin{tabular}{lcccc}
+			\toprule
+			Modelo & $d$ (\texttt{emb\_dim}) & Bloques (\texttt{n\_layers}) & Cabezas (\texttt{n\_heads}) & Par\'ametros\\
+			\midrule
+			GPT-2 small & 768 & 12 & 12 & 124\,M\\
+			GPT-2 medium & 1024 & 24 & 16 & 355\,M\\
+			GPT-2 large & 1280 & 36 & 20 & 774\,M\\
+			GPT-2 XL & 1600 & 48 & 25 & 1\,558\,M\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Misma arquitectura, otra configuraci\'on}
+				\small
+				Para pasar de small a XL basta cambiar tres entradas de \texttt{GPT\_CONFIG\_124M}; el c\'odigo de \texttt{GPTModel} no cambia.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{¿D\'onde crecen los par\'ametros?}
+				\small
+				Cada bloque tiene $\approx 12d^2$ par\'ametros ($4d^2$ atenci\'on $+\ 8d^2$ FFN), as\'i que el total crece como $12\,L\,d^2$ m\'as los embeddings $2Vd$.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{GPT: Generaci\'on de Texto}
+
+\begin{frame}[fragile]{Generar Texto: un Token a la Vez}
+	\begin{columns}[T]
+		\begin{column}{0.53\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+def generate_text_simple(model, idx, max_new_tokens,
+                         context_size):
+    for _ in range(max_new_tokens):
+        idx_cond = idx[:, -context_size:]   # recortar contexto
+        with torch.no_grad():
+            logits = model(idx_cond)
+        logits = logits[:, -1, :]           # solo el ultimo paso
+        probas = torch.softmax(logits, dim=-1)
+        idx_next = torch.argmax(probas, dim=-1, keepdim=True)
+        idx = torch.cat((idx, idx_next), dim=1)
+    return idx
+\end{verbatim}
+			\end{tcolorbox}
+			\small
+			Decodificaci\'on \textbf{voraz} (\emph{greedy}). El softmax no cambia el \texttt{argmax}: se incluye para mostrar que la salida es una distribuci\'on.
+		\end{column}
+		\begin{column}{0.45\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\node[smallbox] (c) at (0,2.6) {contexto $(b,T)$};
+					\node[smallbox, fill=UCMBlue!20] (m) at (0,1.7) {GPT};
+					\node[smallbox] (l) at (0,0.8) {logits del \'ultimo token $(b,V)$};
+					\node[smallbox, fill=AccentGreen!20] (a) at (0,-0.1) {$\arg\max$ $\to$ nuevo id};
+					\draw[arr] (c)--(m); \draw[arr] (m)--(l); \draw[arr] (l)--(a);
+					\draw[arr, StanfordRed] (a.east) -- ++(0.6,0) |- (c.east) node[pos=0.25, right, font=\tiny, StanfordRed]{concatenar};
+				\end{tikzpicture}
+			\end{center}
+			\begin{block}{Modelo sin entrenar}
+				\scriptsize
+				\texttt{"Hello, I am"} $\to$ \texttt{[15496, 11, 314, 716]}\\
+				6 tokens nuevos $\to$ \texttt{[..., 27018, 24086, 47843, 30961, 42348, 7267]}\\
+				\texttt{"Hello, I am Featureiman Byeswickattribute argue"}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Generaci\'on: Qu\'e Observar}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Por qu\'e sale basura}
+				\small
+				Los pesos son aleatorios: la arquitectura est\'a completa, pero falta el \textbf{preentrenamiento} con el objetivo $\max_\theta\sum_t\log p_\theta(x_t\mid x_{<t})$. \texttt{model.eval()} desactiva el dropout para que la salida sea determinista.
+			\end{block}
+			\begin{block}{Recorte de contexto}
+				\small
+				\texttt{idx[:, -context\_size:]}: si el texto supera los 1024 tokens, solo se usan los \'ultimos 1024 (no hay embedding posicional para m\'as).
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{alertblock}{Costo}
+				\small
+				Cada token nuevo recalcula el paso hacia adelante sobre todo el contexto. En la pr\'actica se guardan las claves y valores ya calculados (\emph{KV cache}, clase 3.4).
+			\end{alertblock}
+			\begin{block}{M\'as all\'a de \emph{greedy}}
+				\small
+				\texttt{argmax} tiende a repetir. Se usa muestreo con \textbf{temperatura} y \emph{top-$k$}: $p_i\propto\exp(z_i/\tau)$. (Raschka, cap.\ 5, junto con el entrenamiento.)
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{BERT vs.\ GPT}
+
+\begin{frame}{BERT vs.\ GPT: la Diferencia Est\'a en la M\'ascara}
+	\begin{columns}[T]
+		\begin{column}{0.24\textwidth}
+			\begin{center}
+				\small\textbf{BERT}: bidireccional\\[0.2cm]
+				\begin{tikzpicture}[x=0.36cm,y=0.36cm]
+					\foreach \r in {0,...,4}{\foreach \c in {0,...,4}{\fill[UCMBlue!55] (\c,-\r) rectangle ++(0.9,-0.9);}}
+				\end{tikzpicture}
+			\end{center}
+		\end{column}
+		\begin{column}{0.24\textwidth}
+			\begin{center}
+				\small\textbf{GPT}: causal\\[0.2cm]
+				\begin{tikzpicture}[x=0.36cm,y=0.36cm]
+					\foreach \r in {0,...,4}{\foreach \c in {0,...,4}{
+						\ifnum\c>\r \fill[mitgray!40] (\c,-\r) rectangle ++(0.9,-0.9);
+						\else \fill[UCMBlue!55] (\c,-\r) rectangle ++(0.9,-0.9); \fi}}
+				\end{tikzpicture}
+			\end{center}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\small
+			Filas: consultas; columnas: claves. Azul: permitido, gris: $-\infty$ antes del softmax. Con la misma pila de bloques, la m\'ascara decide si el modelo \textbf{entiende} (ve todo) o \textbf{genera} (ve solo el pasado).
+		\end{column}
+	\end{columns}
+	\vspace{0.1cm}
+	\begin{center}
+		\footnotesize
+		\begin{tabular}{p{2.6cm}p{4.9cm}p{4.9cm}}
+			\toprule
+			& \textbf{BERT} & \textbf{GPT}\\
+			\midrule
+			Bloques & codificador (post-LN) & decodificador sin atenci\'on cruzada (pre-LN)\\
+			Objetivo & MLM (15\%) + NSP & siguiente token en \textbf{todas} las posiciones\\
+			Entrada & \tok{cls}, \tok{sep}, segmentos, WordPiece & solo tokens BPE + posici\'on\\
+			Se\~nal por secuencia & $\approx$15\% de los tokens & 100\% de los tokens\\
+			Uso & ajuste fino: clasificar, etiquetar, extraer & generar; \emph{prompting} y aprendizaje en contexto\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+\end{frame}
+
+% =================================================================
+\section{Conclusiones}
+
+\begin{frame}{Resumen}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{BERT}
+				\small
+				\begin{itemize}
+					\item Representaciones dependientes del contexto, \textbf{bidireccionales} y agn\'osticas a la tarea.
+					\item Entrada $=$ token $+$ segmento $+$ posici\'on, con \tok{cls} y \tok{sep}.
+					\item Preentrenamiento: MLM (15\%, regla 80/10/10) $+$ NSP.
+					\item Ajuste fino con una capa nueva; el mismo token tiene vectores distintos en contextos distintos.
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{GPT}
+				\small
+				\begin{itemize}
+					\item Solo decodificador con m\'ascara causal; objetivo: siguiente token.
+					\item Bloque pre-LN: LayerNorm, MHA causal, FFN con GELU ($4d$), atajos y dropout.
+					\item GPT-2 small: 163\,M par\'ametros, 124\,M con \emph{weight tying}.
+					\item Generaci\'on autorregresiva: \texttt{argmax} del \'ultimo token, concatenar, repetir.
+				\end{itemize}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Ejercicios Te\'oricos Sugeridos}
+	\begin{enumerate}
+		\small
+		\item ¿Un modelo de lenguaje enmascarado necesita m\'as o menos pasos de preentrenamiento que uno izquierda$\to$derecha para converger? ¿Por qu\'e?
+		\item En el preentrenamiento de d2l, ¿por qu\'e la p\'erdida MLM (5.885) es mucho mayor que la NSP (0.760)? Compare con $\log|\mathcal{V}|$ y $\log 2$.
+		\item Con \texttt{max\_len}$=512$ y la configuraci\'on BERT\textsubscript{LARGE}, ¿aparece alg\'un error al entrenar? ¿Por qu\'e?
+		\item Calcule por separado los par\'ametros del m\'odulo de atenci\'on y del FFN en un bloque de GPT-2 small. ¿Cu\'al domina?
+		\item Calcule el n\'umero de par\'ametros y la memoria en float32 de GPT-2 medium, large y XL.
+		\item Muestre que en una red sin atajos el gradiente de la primera capa es un producto de $L$ jacobianos, y que con atajos aparece un t\'ermino $\mathbf{I}$.
+		\item En \texttt{GPTModel}, ¿qu\'e cambia si se elimina la m\'ascara causal? ¿Puede seguir generando texto?
+	\end{enumerate}
+	\vfill
+	{\scriptsize Referencias: Zhang et al., \emph{Dive into Deep Learning}, secs.\ 15.8--15.10 y 19.2 (d2l.ai). Raschka, \emph{Build a Large Language Model From Scratch}, cap.\ 4. Devlin et al.\ (2018); Radford et al.\ (2018, 2019); Peters et al.\ (2018); Hendrycks y Gimpel (2016).}
+\end{frame}
+
+\end{document}
