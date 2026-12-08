@@ -398,3 +398,6 @@ labs/data/*
 
 # checkpoints generados por los labs (labs/3.5: ~2 GB)
 labs/models/
+
+# generaciones, veredictos y adaptadores de los labs 3.6 y 3.7
+labs/outputs/

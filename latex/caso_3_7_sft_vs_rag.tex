@@ -1,0 +1,339 @@
+% =====================================================================
+%  Estudio de casos --- MDS221 Inteligencia Artificial
+%  Unidad 3: modelos de lenguaje (continúa el caso 3.6: ajuste fino de un LLM)
+%  Notebook: labs/3.7_SFTvsRAG.ipynb
+%  Datasets: FreedomIntelligence/medical-o1-reasoning-SFT, shefali2023/webmd-data
+% =====================================================================
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[provide=*,spanish]{babel}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath, amssymb, bm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+\usepackage{titlesec}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[colorlinks=true, allbordercolors=white]{hyperref}
+
+% ---------- Paleta UCM (la misma de las clases) ----------
+\definecolor{UCMBlue}{RGB}{4, 171, 226}
+\definecolor{UCMNavy}{RGB}{20, 65, 134}
+\definecolor{AccentGreen}{RGB}{0, 130, 100}
+\definecolor{StanfordRed}{RGB}{140, 21, 21}
+\definecolor{StanfordGray}{RGB}{77, 77, 77}
+\definecolor{LightGray}{RGB}{240, 240, 240}
+
+\hypersetup{linkcolor=UCMNavy, urlcolor=UCMNavy, citecolor=UCMNavy}
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{UCMNavy}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{UCMBlue!80!black}}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.6em}
+
+\setlist[itemize]{leftmargin=1.2em, itemsep=2pt, topsep=3pt}
+\setlist[enumerate]{leftmargin=1.4em, itemsep=2pt, topsep=3pt}
+
+% ---------- Cajas ----------
+\newtcolorbox{pregunta}{colback=UCMBlue!7, colframe=UCMBlue, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+\newtcolorbox{aviso}{colback=StanfordRed!5, colframe=StanfordRed, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+\newtcolorbox{entrega}{colback=AccentGreen!6, colframe=AccentGreen, arc=3pt,
+	left=8pt, right=8pt, top=5pt, bottom=5pt, boxrule=0.9pt}
+
+% Dato administrativo por completar antes de publicar
+\newcommand{\completar}[1]{\leavevmode{\color{StanfordRed}\textbf{[#1]}}}
+
+\begin{document}
+
+% =====================================================================
+\begin{center}
+{\LARGE\bfseries\color{UCMNavy} Estudio de casos}\\[4pt]
+{\Large\bfseries ¿Ajustar o recuperar?\\ SFT frente a RAG para transferir conocimiento médico}\\[10pt]
+{\normalsize MDS221 --- Inteligencia Artificial \quad$\bullet$\quad Unidad 3}\\[2pt]
+{\normalsize Magíster en Data Science --- Universidad Católica del Maule}\\[2pt]
+{\small Sergio Hernández, PhD \quad$\bullet$\quad \texttt{shernandez@ucm.cl}}
+\end{center}
+\vspace{0.4em}
+\hrule
+\vspace{1em}
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}X@{}}
+\textbf{Modalidad} & Individual.\\
+\textbf{Plazo} & \completar{fecha}\\
+\textbf{Dedicación} & \completar{horas de trabajo autónomo y de GPU}\\
+\textbf{Entregables} & Notebook reproducible \texttt{.ipynb} + informe en PDF (máximo 6 páginas).\\
+\textbf{Evaluación} & Rúbrica de la sección~\ref{sec:rubrica} (240 puntos, 60\,\% de exigencia).\\
+\end{tabularx}
+
+\vspace{0.8em}
+\begin{pregunta}
+\textbf{El caso en una frase.} Una institución de salud quiere que un LLM abierto responda mejor preguntas médicas. Puede \textbf{escribir el conocimiento en los pesos} (ajuste fino supervisado, SFT) o \textbf{entregarlo en el prompt} (recuperación, RAG). ¿Cuál transfiere mejor, hacia qué tipo de preguntas y a qué costo?
+\end{pregunta}
+
+% =====================================================================
+\section{Contexto}
+
+El SFT ajusta los parámetros $\theta$ con pares pregunta--respuesta; al responder, el modelo solo ve la pregunta $q$. RAG (Lewis et al., 2020) deja $\theta$ fijo y condiciona en los $k$ pasajes $d_1,\dots,d_k$ que un recuperador encuentra en un corpus $\mathcal{C}$:
+\[
+\text{SFT: } p_{\theta'}(y \mid q), \qquad\qquad
+\text{RAG: } p_{\theta}\bigl(y \mid q, d_1, \dots, d_k\bigr), \quad d_{1:k} = \mathrm{recuperar}(q, \mathcal{C}).
+\]
+
+La comparación habitual tiene un defecto de diseño: se ajusta con un conjunto, se recupera desde otro y se declara un ganador. Así, el \textbf{mecanismo} queda confundido con la \textbf{fuente}. En este caso ambos factores se cruzan. El notebook de partida es:
+\begin{center}\texttt{labs/3.7\_SFTvsRAG.ipynb}\end{center}
+
+% =====================================================================
+\section{Los conjuntos de datos}
+
+\noindent\textbf{Fuente O:} \texttt{medical-o1-reasoning-SFT}, configuración \texttt{en}. Chen et al.~(2024). Licencia Apache-2.0.\\
+{\footnotesize\url{https://huggingface.co/datasets/FreedomIntelligence/medical-o1-reasoning-SFT}}
+
+\vspace{0.3em}
+\noindent
+19\,704 preguntas de examen clínico con tres columnas: \texttt{Question}, \texttt{Complex\_CoT} (razonamiento) y \texttt{Response}. El razonamiento y la respuesta \textbf{los generó un LLM}.
+
+\vspace{0.7em}
+\noindent\textbf{Fuente W:} \texttt{webmd-data}. Sin licencia ni documentación declaradas.\\
+{\footnotesize\url{https://huggingface.co/datasets/shefali2023/webmd-data}}
+
+\vspace{0.3em}
+\noindent
+27\,728 pares en \texttt{train} y 3\,493 en \texttt{test}, en una sola columna con formato de chat (\texttt{[INST]} pregunta \texttt{[/INST]} respuesta). Son preguntas de pacientes cuyas respuestas son fragmentos de artículos de WebMD.
+
+\vspace{0.5em}
+\noindent\colorbox{LightGray}{\parbox{\dimexpr\textwidth-2\fboxsep}{\small
+\textbf{O:} \emph{10-year-old Ramu is experiencing increasing muscle weakness and has elevated CPK levels. In which specific part of his body is a defect most likely found?}\\[2pt]
+\textbf{W:} \emph{How can I prevent itchiness with polycythemia vera?}
+}}
+
+\vspace{0.6em}
+\noindent
+Ambas son medicina, pero difieren en registro, en destinatario y en lo que exigen: O pide \textbf{inferir} un diagnóstico o mecanismo; W pide \textbf{recordar} una recomendación. El notebook limpia los datos, deja fuera las preguntas de opción múltiple y construye estas particiones (tamaños del perfil \texttt{'caso'}):
+
+\vspace{0.5em}
+\noindent
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{3cm}r>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Partición} & \textbf{Tamaño} & \textbf{Uso}\\
+\midrule
+\texttt{O-train}, \texttt{W-train} & resto & Ajuste (\texttt{N\_TRAIN} $= 4\,000$ ejemplos) y corpus de recuperación, sin casi-duplicados de la evaluación.\\
+\texttt{O-val}, \texttt{W-val} & 150 c/u & Elegir recuperador, $k$ e hiperparámetros.\\
+\texttt{O-eval}, \texttt{W-eval} & 500 c/u & \textbf{Métricas del informe.} Nunca se usan para elegir nada.\\
+\bottomrule
+\end{tabularx}}
+
+% =====================================================================
+\section{Diseño experimental y línea base}
+
+Ejecute el notebook con \texttt{PERFIL = 'caso'} y complete la tabla:
+
+\vspace{0.5em}
+\noindent
+{\small
+\renewcommand{\arraystretch}{1.2}%
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X*{5}{>{\centering\arraybackslash}p{1.55cm}}@{}}
+\toprule
+\textbf{Condición} & \textbf{O-eval} & \textbf{IC 95\,\%} & \textbf{W-eval} & \textbf{IC 95\,\%} & \textbf{Tokens}\\
+\midrule
+Base & & & & & \\
+\midrule
+SFT-O & & & & & \\
+SFT-W & & & & & \\
+RAG-O & & & & & \\
+RAG-W & & & & & \\
+SFT-O + RAG-W & & & & & \\
+\midrule
+\emph{Control:} RAG con pasajes al azar & & & & & \\
+\emph{Techo:} RAG-W+ (el corpus contiene la respuesta) & & & & & \\
+\bottomrule
+\end{tabularx}}
+
+\vspace{0.7em}
+\noindent
+La exactitud es la fracción de respuestas que un juez LLM considera equivalentes a la referencia. \emph{Tokens} suma prompt y generación por pregunta. Las dos últimas filas no compiten: el control mide cuánto cambia el modelo por el solo hecho de recibir texto, y el techo mide cuánto depende RAG de que el documento correcto exista.
+
+\begin{pregunta}
+\textbf{Pregunta central del caso.} Con un modelo de 7B que cabe en una GPU, ¿conviene (a) \textbf{ajustar}, (b) \textbf{recuperar} o (c) \textbf{combinar} ambos? Responda para dos escenarios: un asistente para \textbf{pacientes} (tipo W) y un apoyo al estudio de \textbf{casos clínicos} (tipo O). Las respuestas pueden ser distintas. Defiéndalas \textbf{con evidencia propia}: exactitud, transferencia entre fuentes y costo.
+\end{pregunta}
+
+% =====================================================================
+\section{Tareas}
+
+Toda diferencia entre condiciones se reporta con su intervalo y una \textbf{prueba pareada}, y se corrige por comparaciones múltiples. SFT-O y SFT-W se entrenan con \textbf{2 semillas}; el resto puede usar una, declarándolo.
+
+\subsection*{T1 --- Instrumentos de medición: el recuperador y el juez}
+\begin{enumerate}
+	\item Compare los recuperadores léxico, denso e híbrido con recall@$k$ ($k \in \{1,3,5,10\}$) y MRR en \texttt{W-val}. Elija uno, y reporte su desempeño en \texttt{W-eval}. Explique por qué el índice no debe contener las preguntas originales.
+	\item \textbf{Valide al juez.} Anote a mano 120 respuestas sin mirar el veredicto. Reporte el $\kappa$ de Cohen, la sensibilidad y la especificidad. ¿El juez es igual de confiable en O y en W? El control automático del notebook usa respuestas de \emph{otro} tema, fáciles de rechazar: diseñe un control \textbf{difícil}, con respuestas del mismo tema pero incorrectas o genéricas, y reporte cuántas aprueba. ¿Influye el largo de la respuesta en el veredicto?
+	\item Compare el orden de las condiciones según el juez y según el F1 de palabras. Si difieren, explique a qué condición favorece cada métrica.
+\end{enumerate}
+
+\subsection*{T2 --- Matriz de transferencia}
+\begin{enumerate}
+	\item Construya la matriz \emph{mecanismo} $\times$ \emph{fuente} $\times$ \emph{evaluación} de ganancias sobre el modelo base, con intervalos.
+	\item Para cada mecanismo, calcule la \textbf{pérdida por transferencia}: la ganancia cuando la fuente coincide con la evaluación menos la ganancia cuando no coincide. ¿Cuál de los dos mecanismos depende más de la fuente?
+	\item ¿El SFT enseñó \textbf{conocimiento o estilo}? Busque evidencia en el largo de las respuestas, en F1 frente al juez y en al menos 10 preguntas que SFT gana o pierde respecto del modelo base.
+	\item Calcule el efecto mínimo detectable de cada contraste. ¿Sobre qué diferencias \emph{no} puede concluir?
+\end{enumerate}
+
+\subsection*{T3 --- Comparación a igual información}
+Por defecto RAG busca en todo el corpus y SFT aprende de \texttt{N\_TRAIN} ejemplos.
+\begin{enumerate}
+	\item Construya índices que contengan \textbf{solo los ejemplos usados en el ajuste} y repita RAG-O y RAG-W. ¿Cuánto de la diferencia entre mecanismos era tamaño del corpus?
+	\item Trace la exactitud de SFT y RAG contra el número de ejemplos disponibles, $\{500, 1\,000, 4\,000\}$, en la fuente que elija. Use el mismo subconjunto para ambos.
+\end{enumerate}
+
+\subsection*{T4 --- Anatomía de RAG}
+\begin{enumerate}
+	\item Con RAG-W+, descomponga los errores: el pasaje correcto \textbf{no llegó} al prompt (falla el recuperador) o \textbf{llegó y no se usó} (falla el generador).
+	\item Elija $k \in \{1, 3, 5, 10\}$ en \texttt{W-val}. ¿Más pasajes es siempre mejor? Relaciónelo con RAG-azar.
+	\item Grafique la ganancia de RAG-W según la similitud entre la pregunta y el mejor pasaje. Proponga una regla, con umbral elegido en validación, para decidir \textbf{cuándo no recuperar}, y evalúela.
+	\item Clasifique hasta 40 preguntas que RAG-W pierde respecto del modelo base: pasaje irrelevante, pasaje relevante mal leído, pasaje que contradice la referencia, error del juez, referencia defectuosa. Reporte proporciones con intervalos.
+\end{enumerate}
+
+\subsection*{T5 --- Combinación y costo}
+\begin{enumerate}
+	\item ¿SFT-O + RAG-W supera a \textbf{ambos} componentes? Verifique si el modelo ajustado, que nunca vio pasajes al entrenar, los usa menos que el modelo base.
+	\item Entrene SFT-O con el razonamiento completo (\texttt{SFT\_TARGET = 'cot'}). ¿Mejora en O? ¿Transfiere a W? ¿Cuántos tokens más cuesta?
+	\item Estime el costo total de cada opción (entrenamiento más inferencia) en función del número de preguntas y encuentre el \textbf{punto de equilibrio}. Repita suponiendo que el conocimiento cambia todos los meses y el SFT debe reentrenarse.
+	\item \textbf{Opcional (bonificación):} ajuste el modelo con pasajes recuperados en el prompt, mezclando relevantes e irrelevantes (RAFT, Zhang et al., 2024), y compárelo con SFT-O + RAG-W.
+\end{enumerate}
+
+% =====================================================================
+\section{Entregables}
+
+\begin{entrega}
+\begin{enumerate}[leftmargin=1.6em]
+	\item \textbf{Notebook reproducible} (\texttt{.ipynb}), ejecutado y con todas las salidas visibles. Toda cifra del informe debe aparecer en una salida del notebook. Adjunte las generaciones, los veredictos y sus anotaciones, para poder recalcular métricas sin volver a generar. Un cuaderno que no corre se evalúa como si no se hubiera entregado.
+	\item \textbf{Informe} en PDF, máximo 6 páginas sin contar referencias ni anexos, con esta estructura mínima:
+	\begin{itemize}
+		\item Métodos: modelo, prompts, particiones, recuperador, ajuste, juez y todo parámetro que haya cambiado respecto del notebook.
+		\item Tabla de condiciones completa y validación de los instrumentos (T1).
+		\item Resultados de T2--T5, cada uno con su tabla o figura, su incertidumbre y su lectura.
+		\item Su respuesta a la pregunta central para los dos escenarios --- \textbf{y por qué descarta las otras opciones}.
+		\item Una sección final de \textbf{límites}: qué no logró establecer y qué experimento habría hecho falta.
+	\end{itemize}
+	\item \textbf{Nombre de archivos:} \texttt{T3.7\_<apellido>\_<nombre>.ipynb} y \texttt{.pdf}.
+\end{enumerate}
+\end{entrega}
+
+\vspace{0.4em}
+\noindent
+\textbf{Sobre el uso de asistentes de IA.} Está permitido y se espera que lo declaren: incluyan un párrafo indicando qué herramienta usaron y para qué. Las anotaciones de T1 y T4 deben ser \textbf{suyas}: pedírselas a un LLM es validar un juez con otro juez. Un informe con conclusiones que el propio cuaderno no respalda se penaliza en \emph{Análisis de datos y evidencia}, independientemente de quién lo haya escrito.
+
+\begin{aviso}
+\textbf{Declarar un ganador no es el resultado.} RAG puede ganar porque su corpus es mayor; SFT, porque copia el estilo de la referencia; y ambos, porque el juez es indulgente. Lo que se evalúa es que identifiquen \textbf{qué parte de la diferencia se debe al mecanismo}. Coincidir con una referencia escrita por un LLM o extraída de una página web tampoco equivale a ser médicamente correcto: ningún modelo de este caso debe usarse para decisiones clínicas.
+\end{aviso}
+
+% =====================================================================
+\section{Rúbrica de evaluación}
+\label{sec:rubrica}
+
+\noindent
+Seis criterios, cuatro niveles. Puntaje máximo \textbf{240 puntos}. La tarea opcional suma hasta 10 puntos de bonificación, con tope en 240.
+
+\vspace{0.6em}
+\footnotesize
+\noindent
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.35cm} *{4}{>{\raggedright\arraybackslash}X}@{}}
+\toprule
+\textbf{Aspecto} & \textbf{Excelente (40)} & \textbf{Bueno (30)} & \textbf{Aceptable (20)} & \textbf{Bajo (10)}\\
+\midrule
+
+\textbf{Reproducción y rigor experimental}
+& El cuaderno corre completo; particiones sin fuga; decisiones tomadas en validación; dos semillas de SFT; generaciones guardadas; cambios declarados.
+& Tabla completa con protocolo correcto; la repetición con semillas o la declaración de cambios es parcial.
+& Protocolo discutible: $k$, recuperador o umbrales elegidos en evaluación, o una sola semilla.
+& El cuaderno no corre o las cifras del informe no son verificables.\\
+\addlinespace[3pt]
+
+\textbf{Instrumentos de medición (T1)}
+& Evalúa el recuperador por separado; valida al juez con $\kappa$, Se y Sp en ambos dominios; explica las discrepancias con F1.
+& Ambos instrumentos validados; falta la comparación por dominio o con F1.
+& Valida solo uno, o reporta la validación sin usarla al interpretar.
+& Trata al juez como verdad y no evalúa el recuperador.\\
+\addlinespace[3pt]
+
+\textbf{Transferencia y comparación justa (T2--T3)}
+& Matriz completa con intervalos y pruebas pareadas corregidas; separa mecanismo, fuente y tamaño del corpus; distingue conocimiento de estilo.
+& Matriz y pruebas correctas; la comparación a igual información o el análisis de estilo es parcial.
+& Reporta exactitudes sin pruebas pareadas, o no iguala la información.
+& Atribuye al mecanismo diferencias que se deben a la fuente o al ruido.\\
+\addlinespace[3pt]
+
+\textbf{Anatomía de RAG, combinación y costo (T4--T5)}
+& Separa fallas del recuperador y del generador; regla de abstención evaluada; taxonomía con intervalos; punto de equilibrio con y sin reentrenamiento.
+& Experimentos completos con una omisión (regla, taxonomía, razonamiento o equilibrio).
+& Barrido de $k$ y costos sin diagnóstico de las fallas.
+& Análisis ausente, o usa el techo RAG-W+ como si fuera un competidor.\\
+\addlinespace[3pt]
+
+\textbf{Análisis de datos y evidencia}
+& Figuras legibles y bien elegidas, incertidumbre reportada, cada afirmación rastreable al cuaderno.
+& Análisis sólido; las figuras comunican, con mejoras posibles en claridad o en el tratamiento de la incertidumbre.
+& Análisis adecuado pero superficial; faltan figuras o ejemplos cualitativos.
+& Análisis inconsistente con las cifras del cuaderno.\\
+\addlinespace[3pt]
+
+\textbf{Comunicación y recomendación}
+& Informe preciso dentro de 6 páginas; recomendación para cada escenario que descarta con evidencia las alternativas, considera exactitud, transferencia y costo, y reconoce sus límites.
+& Bien organizado y con recomendación fundada, con errores menores o límites tratados con poca profundidad.
+& Se entiende, pero la recomendación es genérica, no distingue escenarios o excede la extensión.
+& Desorganizado, sin recomendación o con errores graves que impiden la comprensión.\\
+\bottomrule
+\end{tabularx}
+
+\normalsize
+\vspace{1em}
+\noindent\textbf{Conversión a nota} (60\,\% de exigencia, $P$ = puntaje sobre 240):
+\[
+\text{Nota} =
+\begin{cases}
+1{,}0 + 3{,}0\,\dfrac{P}{144} & \text{si } P < 144,\\[8pt]
+4{,}0 + 3{,}0\,\dfrac{P-144}{96} & \text{si } P \geq 144.
+\end{cases}
+\]
+
+\vspace{0.4em}
+\noindent
+\begin{tabularx}{\textwidth}{@{}l *{8}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Puntaje} & 48 & 96 & 120 & \textbf{144} & 168 & 192 & 216 & \textbf{240}\\
+\textbf{Nota}    & 2{,}0 & 3{,}0 & 3{,}5 & \textbf{4{,}0} & 4{,}75 & 5{,}5 & 6{,}25 & \textbf{7{,}0}\\
+\bottomrule
+\end{tabularx}
+
+\vspace{0.6em}
+\noindent
+\textbf{Descuentos:} \completar{\_\_ décimas} por día de atraso.
+
+% =====================================================================
+\section{Referencias}
+
+\begin{itemize}
+	\item Chen, J., Cai, Z., Ji, K., Wang, X., Liu, W., Wang, R., Hou, J. \& Wang, B. (2024). \emph{HuatuoGPT-o1, Towards Medical Complex Reasoning with LLMs}. arXiv:2412.18925.\\ \url{https://arxiv.org/abs/2412.18925}
+	\item Lewis, P. et al. (2020). \emph{Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks}. NeurIPS.
+	\item Ovadia, O., Brief, M., Mishaeli, M. \& Elisha, O. (2024). \emph{Fine-Tuning or Retrieval? Comparing Knowledge Injection in LLMs}. EMNLP.
+	\item Zhang, T. et al. (2024). \emph{RAFT: Adapting Language Model to Domain Specific RAG}.\\ arXiv:2403.10131.
+	\item Hu, E.\,J. et al. (2022). \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR.
+	\item Dettmers, T., Pagnoni, A., Holtzman, A. \& Zettlemoyer, L. (2023). \emph{QLoRA: Efficient Finetuning of Quantized LLMs}. NeurIPS.
+	\item Cormack, G.\,V., Clarke, C.\,L.\,A. \& Büttcher, S. (2009). \emph{Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods}. SIGIR.
+	\item Zheng, L. et al. (2023). \emph{Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena}. NeurIPS Datasets and Benchmarks.
+	\item Dietterich, T.\,G. (1998). \emph{Approximate Statistical Tests for Comparing Supervised Classification Learning Algorithms}. Neural Computation, 10(7), 1895--1923.
+\end{itemize}
+
+\vspace{1em}
+\hrule
+\vspace{0.4em}
+\noindent{\footnotesize\color{StanfordGray}
+Material del curso MDS221, Magíster en Data Science, Universidad Católica del Maule. \texttt{medical-o1-\allowbreak reasoning-\allowbreak SFT} se distribuye bajo licencia Apache-2.0. \texttt{webmd-data} no declara licencia y contiene texto de WebMD: úselo solo con fines docentes y no lo redistribuya.}
+
+\end{document}
