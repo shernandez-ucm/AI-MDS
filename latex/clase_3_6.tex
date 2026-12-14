@@ -1,0 +1,1379 @@
+\documentclass[aspectratio=169, 10pt]{beamer}
+
+% ---------- Tema y colores ----------
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{frametitle continuation}{}
+
+\definecolor{StanfordRed}{RGB}{140,21,21}
+\definecolor{LightGray}{RGB}{240,240,240}
+\definecolor{AccentGreen}{RGB}{0,130,100}
+\definecolor{UCMBlue}{RGB}{4, 171, 226}
+\definecolor{UCMNavy}{RGB}{20, 65, 134}
+
+\definecolor{mitblue}{RGB}{20, 65, 134}
+\definecolor{mitgray}{RGB}{169, 169, 169}
+
+\setbeamercolor{frametitle}{fg=white, bg=UCMBlue}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{author}{fg=white}
+\setbeamercolor{institute}{fg=white!80}
+\setbeamercolor{structure}{fg=UCMBlue}
+\setbeamercolor{block title}{bg=UCMBlue!15!white, fg=UCMBlue}
+\setbeamercolor{block body}{bg=LightGray}
+\setbeamercolor{block title alerted}{bg=StanfordRed!15!white, fg=StanfordRed}
+\setbeamercolor{block body alerted}{bg=LightGray}
+\setbeamercolor{alerted text}{fg=UCMBlue}
+
+\setbeamerfont{frametitle}{series=\bfseries, size=\large}
+\setbeamerfont{title}{series=\bfseries, size=\LARGE}
+\setbeamerfont{block title}{series=\bfseries}
+
+% ---------- Paquetes ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[provide=*,spanish]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows, arrows.meta, shapes, shapes.geometric, positioning,
+	fit, calc, matrix, chains, decorations.pathreplacing,
+	backgrounds, shadows}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{multicol}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+\usepackage{fontawesome5}
+
+% ---------- Comandos útiles ----------
+\providecommand{\R}{\mathbb{R}}
+\newcommand{\Q}{\mathbf{Q}}
+\newcommand{\K}{\mathbf{K}}
+\newcommand{\Vm}{\mathbf{V}}
+\newcommand{\qv}{\mathbf{q}}
+\newcommand{\kv}{\mathbf{k}}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\softmax}{\mathrm{softmax}}
+\newcommand{\good}{\leavevmode{\color{AccentGreen}\faCheck}}
+\newcommand{\bad}{\leavevmode{\color{StanfordRed}\faTimes}}
+\newcommand{\tok}[1]{\texttt{<#1>}}
+
+\newcommand{\formula}[1]{%
+	\begin{tcolorbox}[colback=UCMBlue!8, colframe=UCMBlue, arc=4pt,
+		boxsep=2pt, left=6pt, right=6pt, top=3pt, bottom=3pt]
+		#1
+	\end{tcolorbox}
+}
+
+% bloque genérico para diagramas
+\tikzset{
+	box/.style={draw=UCMNavy, fill=mitblue!15, rounded corners=2pt, minimum height=0.6cm,
+		minimum width=2.6cm, font=\scriptsize, align=center},
+	smallbox/.style={draw=UCMNavy, fill=white, rounded corners=2pt, minimum height=0.5cm,
+		font=\scriptsize, align=center},
+	arr/.style={-{Stealth[length=2mm]}, thick, UCMNavy},
+}
+
+% ---------- Portada ----------
+\title{\textbf{Ajuste Fino y RAG}}
+\subtitle{Adaptar LLM preentrenados: instrucciones, LoRA y recuperación de documentos}
+\author{Sergio Hern\'andez, PhD\\ shernandez@ucm.cl}
+\institute{
+	\begin{tikzpicture}[scale=0.42, every node/.style={transform shape}]
+		\foreach \i/\y in {1/0,2/1,3/2}{\node[circle,draw=white,fill=white!20,minimum size=4mm] (i\i) at (0,\y){};}
+		\foreach \i/\y in {1/-0.5,2/0.5,3/1.5,4/2.5}{\node[circle,draw=white,fill=white!35,minimum size=4mm] (h\i) at (2,\y){};}
+		\foreach \i/\y in {1/0.5,2/1.5}{\node[circle,draw=white,fill=white!50,minimum size=4mm] (o\i) at (4,\y){};}
+		\foreach \a in {1,2,3}\foreach \b in {1,2,3,4}{\draw[white,opacity=0.5] (i\a)--(h\b);}
+		\foreach \a in {1,2,3,4}\foreach \b in {1,2}{\draw[white,opacity=0.5] (h\a)--(o\b);}
+	\end{tikzpicture}
+	\\ \textbf{Mag\'ister en Data Science --- Universidad Cat\'olica del Maule}}
+\date{}
+
+\begin{document}
+% --- Título ---
+{
+	\setbeamertemplate{background}{
+		\begin{tikzpicture}[remember picture, overlay]
+			\fill[UCMBlue] (current page.south west) rectangle (current page.north east);
+			\fill[UCMBlue!70!black, opacity=0.5]
+			(current page.south west) -- ++(0,3) -- ++(18,0) -- cycle;
+			\foreach \i in {1,...,40}{
+				\fill[white, opacity=0.04]
+				({random()*17}, {random()*10}) circle ({random()*0.3});
+			}
+		\end{tikzpicture}
+	}
+	\begin{frame}[plain]
+		\vspace{1.2cm}
+		\titlepage
+		\begin{tikzpicture}[remember picture, overlay]
+			\node[white, opacity=0.18, font=\fontsize{28}{28}\selectfont, anchor=south east]
+			at (current page.south east) [xshift=-0.6cm, yshift=0.5cm] {$\mathbf{W}_0+\mathbf{B}\mathbf{A}$};
+		\end{tikzpicture}
+	\end{frame}
+}
+
+% =================================================================
+\section{Introducción}
+
+\begin{frame}{¿Dónde Estamos?}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Clase 3.5}
+				\small
+				\begin{itemize}
+					\item Preentrenar una vez, adaptar muchas veces.
+					\item BERT: ajuste fino con una capa de salida nueva.
+					\item GPT desde cero: bloque Transformer, pesos de GPT-2.
+					\item Generación autorregresiva, un token a la vez.
+				\end{itemize}
+			\end{block}
+			\begin{alertblock}{Pregunta de hoy}
+				\small
+				Tenemos un LLM preentrenado que \textbf{completa texto}. ¿Cómo logramos que \textbf{siga instrucciones} y que responda con \textbf{nuestros datos}?
+			\end{alertblock}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Esta clase}
+				\footnotesize
+				\begin{enumerate}
+					\item Tres formas de adaptar un LLM.
+					\item Ajuste fino por instrucciones: datos, lotes, máscara, entrenamiento.
+					\item Evaluación con un LLM como juez.
+					\item Ajuste eficiente: LoRA, QLoRA, DoRA.
+					\item Preferencias humanas: PPO y DPO.
+					\item RAG: indexar, recuperar, aumentar, generar.
+					\item ¿Ajuste fino, RAG o ambos?
+				\end{enumerate}
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Contenido basado en \emph{Build a Large Language Model From Scratch} (S.\ Raschka), cap.\ 7, y en \emph{The Ultimate Guide to Fine-Tuning LLMs} (Parthasarathy et al., 2024, arXiv:2408.13296).}
+\end{frame}
+
+\begin{frame}{Un Modelo Base Completa, No Obedece}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.9, transform shape]
+			\node[box, fill=mitgray!25, minimum width=4.0cm, minimum height=1.5cm] (p) at (0,0) {\textbf{Instrucción}\\ \emph{Convert the active sentence}\\ \emph{to passive: `The chef cooks}\\ \emph{the meal every day.'}};
+			\node[box, fill=UCMBlue!20, minimum width=2.6cm] (b) at (4.6,0.85) {GPT-2 medium\\ \textbf{preentrenado}};
+			\node[box, fill=AccentGreen!20, minimum width=2.6cm] (s) at (4.6,-0.85) {GPT-2 medium\\ \textbf{ajustado} (SFT)};
+			\node[smallbox, fill=StanfordRed!10, draw=StanfordRed, minimum width=4.8cm] (rb) at (9.9,0.85) {\emph{The chef cooks the meal every day.}\\ \emph{\#\#\# Instruction: Convert the\ldots}};
+			\node[smallbox, fill=AccentGreen!10, draw=AccentGreen, minimum width=4.8cm] (rs) at (9.9,-0.85) {\emph{The meal is cooked everyday}\\ \emph{by the chef.}};
+			\draw[arr] (p.east)--(b.west); \draw[arr] (p.east)--(s.west);
+			\draw[arr] (b)--(rb); \draw[arr] (s)--(rs);
+			\node at (12.8,0.85) {\bad}; \node at (12.8,-0.85) {\good};
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{¿Por qué repite?}
+				\small
+				El preentrenamiento maximiza $\log p_\theta(x_t\mid x_{<t})$ sobre texto de la web. Continuar una instrucción con \textbf{otra} instrucción es una continuación plausible.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{¿Qué cambia con el ajuste?}
+				\small
+				La \textbf{misma} arquitectura y la \textbf{misma} pérdida, con otros datos: 935 pares instrucción--respuesta y dos épocas bastan para cambiar el comportamiento.
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Salidas del cuaderno \texttt{ch07} de Raschka.}
+\end{frame}
+
+\begin{frame}{Tres Formas de Adaptar un LLM}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.93, transform shape]
+			\foreach \x/\t in {0/{\textbf{Prompting}},4.8/{\textbf{RAG}},9.6/{\textbf{Ajuste fino}}}
+				\node[font=\small, UCMNavy] at (\x,2.35) {\t};
+			% prompting
+			\node[smallbox, fill=StanfordRed!15, draw=StanfordRed, minimum width=3.2cm] (p1) at (0,1.6) {instrucción $+$ ejemplos};
+			\node[box, fill=mitgray!25, minimum width=2.4cm] (m1) at (0,0.5) {LLM\ \ $\theta_0$ \faLock};
+			\node[smallbox, minimum width=1.8cm] (o1) at (0,-0.5) {respuesta};
+			\draw[arr] (p1)--(m1); \draw[arr] (m1)--(o1);
+			% rag
+			\node[smallbox, fill=StanfordRed!15, draw=StanfordRed, minimum width=3.2cm] (p2) at (4.8,1.6) {pregunta $+$ documentos};
+			\node[box, fill=mitgray!25, minimum width=2.4cm] (m2) at (4.8,0.5) {LLM\ \ $\theta_0$ \faLock};
+			\node[smallbox, minimum width=1.8cm] (o2) at (4.8,-0.5) {respuesta};
+			\node[cylinder, shape border rotate=90, aspect=0.25, draw=UCMNavy, fill=UCMBlue!20, font=\tiny, align=center, minimum height=0.9cm] (db) at (2.45,0.5) {base\\ vectorial};
+			\draw[arr] (p2)--(m2); \draw[arr] (m2)--(o2); \draw[arr] (db.north) |- (p2.west);
+			% ft
+			\node[smallbox, minimum width=3.2cm] (p3) at (9.6,1.6) {pregunta};
+			\node[box, fill=StanfordRed!15, draw=StanfordRed, minimum width=2.4cm] (m3) at (9.6,0.5) {LLM\ \ $\theta_0+\Delta\theta$};
+			\node[smallbox, minimum width=1.8cm] (o3) at (9.6,-0.5) {respuesta};
+			\node[smallbox, fill=UCMBlue!20] (ds) at (12.2,0.5) {pares\\ $(x,y)$};
+			\draw[arr] (p3)--(m3); \draw[arr] (m3)--(o3); \draw[arr] (ds)--(m3);
+		\end{tikzpicture}
+	\end{center}
+	\vspace{-0.1cm}
+	\begin{center}
+		\footnotesize
+		\begin{tabular}{p{2.8cm}p{2.5cm}p{4.1cm}p{2.7cm}}
+			\toprule
+			& \textbf{Prompting} & \textbf{RAG} & \textbf{Ajuste fino}\\
+			\midrule
+			Qué cambia & la entrada & la entrada, con datos externos & los pesos\\
+			Dónde vive lo nuevo & en el \emph{prompt} & en un índice actualizable & en $\Delta\theta$\\
+			Costo principal & tokens por consulta & índice $+$ tokens por consulta & etiquetas $+$ GPU\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\small
+	En rojo, lo que se modifica. No son excluyentes: al final de la clase las combinamos.
+\end{frame}
+
+% =================================================================
+\section{Ajuste Fino por Instrucciones}
+
+\begin{frame}{Preentrenamiento vs.\ Ajuste Fino}
+	\begin{center}
+		\footnotesize
+		\begin{tabular}{p{2.5cm}p{4.9cm}p{5.1cm}}
+			\toprule
+			& \textbf{Preentrenamiento} & \textbf{Ajuste fino}\\
+			\midrule
+			Datos & corpus enorme sin etiquetas & conjunto pequeño, propio de la tarea\\
+			Objetivo & conocimiento lingüístico general & especializar el comportamiento\\
+			Punto de partida & pesos aleatorios & $\theta_0$ preentrenado\\
+			Costo & alto: semanas a meses & menor: minutos a semanas, según el modelo\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.315\textwidth}
+			\begin{block}{No supervisado}
+				\small
+				Seguir preentrenando con texto del dominio (legal, médico). Aprende \textbf{vocabulario}, no una tarea.
+			\end{block}
+		\end{column}
+		\begin{column}{0.315\textwidth}
+			\begin{block}{Supervisado (SFT)}
+				\small
+				Pares entrada--etiqueta de \textbf{una} tarea, como el clasificador con BERT de la clase 3.5.
+			\end{block}
+		\end{column}
+		\begin{column}{0.315\textwidth}
+			\begin{block}{Por instrucciones}
+				\small
+				SFT con \textbf{muchas} tareas expresadas en lenguaje natural. Es lo que convierte a GPT en asistente.
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vspace{0.15cm}
+	\begin{alertblock}{Olvido catastrófico}
+		\small
+		Ajustar $\theta$ a la tarea nueva puede degradar lo que el modelo ya sabía hacer. Por eso se usan tasas de aprendizaje bajas, pocas épocas o se congelan pesos.
+	\end{alertblock}
+\end{frame}
+
+\begin{frame}{El Proceso en Siete Etapas}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm]
+			\tikzset{et/.style={box, minimum width=2.75cm, minimum height=1.15cm}}
+			\node[et, fill=AccentGreen!20] (e1) at (0,0) {\textbf{1. Datos}\\ limpiar, formatear,\\ particionar};
+			\node[et, fill=AccentGreen!20] (e2) at (3.5,0) {\textbf{2. Modelo}\\ elegir y cargar $\theta_0$};
+			\node[et, fill=AccentGreen!20] (e3) at (7.0,0) {\textbf{3. Entorno}\\ GPU, optimizador,\\ hiperparámetros};
+			\node[et, fill=UCMBlue!25] (e4) at (10.5,0) {\textbf{4. Ajuste}\\ completo o parcial\\ (PEFT)};
+			\node[et, fill=UCMBlue!25] (e5) at (10.5,-2.1) {\textbf{5. Evaluación}\\ pérdida, juez,\\ seguridad};
+			\node[et, fill=StanfordRed!15, draw=StanfordRed] (e6) at (7.0,-2.1) {\textbf{6. Despliegue}\\ latencia, costo,\\ cuantización};
+			\node[et, fill=StanfordRed!15, draw=StanfordRed] (e7) at (3.5,-2.1) {\textbf{7. Monitoreo}\\ deriva, alertas,\\ actualización};
+			\draw[arr] (e1)--(e2); \draw[arr] (e2)--(e3); \draw[arr] (e3)--(e4); \draw[arr] (e4)--(e5);
+			\draw[arr] (e5)--(e6); \draw[arr] (e6)--(e7);
+			\draw[arr, dashed] (e7.west) -| (e1.south) node[pos=0.25, below, font=\tiny, UCMNavy]{datos nuevos};
+			\draw[arr, dashed] (e5.west) ++(0,0.35) -- ++(-0.3,0) |- ($(e4.south west)+(-0.2,-0.25)$) -| ($(e4.south)+(-0.8,0)$);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Hoy}
+				\small
+				Recorremos las etapas 1 a 5 con GPT-2 medium (355\,M) y luego vemos cómo abaratar la 4.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{En la práctica}
+				\small
+				La etapa 1 decide el resultado: el modelo imita la calidad, el estilo y los errores de los pares.
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Adaptado de Parthasarathy et al.\ (2024), cap.\ 2.}
+\end{frame}
+
+\begin{frame}[fragile]{Los Datos: Pares Instrucción--Respuesta}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+{'instruction': 'Identify the correct spelling of
+                 the following word.',
+ 'input':  'Ocassion',
+ 'output': "The correct spelling is 'Occasion.'"}
+\end{verbatim}
+			\end{tcolorbox}
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+def format_input(entry):
+    instruction_text = (
+        f"Below is an instruction that describes a task. "
+        f"Write a response that appropriately completes "
+        f"the request."
+        f"\n\n### Instruction:\n{entry['instruction']}")
+    input_text = (f"\n\n### Input:\n{entry['input']}"
+                  if entry["input"] else "")
+    return instruction_text + input_text
+\end{verbatim}
+			\end{tcolorbox}
+			\small
+			1\,100 entradas: \textbf{935} entrenamiento (85\%), \textbf{55} validación (5\%), \textbf{110} prueba (10\%).
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\tikzset{seg/.style={draw=UCMNavy, minimum width=5.9cm, align=left, font=\tiny\ttfamily, text width=5.6cm, inner sep=3pt}}
+					\node[font=\scriptsize\bfseries, UCMNavy, anchor=west] at (-2.95,0.62) {Plantilla Alpaca};
+					\node[seg, fill=mitgray!25] (a) at (0,0) {Below is an instruction that describes a task. Write a response that\ldots};
+					\node[seg, fill=UCMBlue!20, anchor=north] (b) at (a.south) {\#\#\# Instruction:\\ Identify the correct spelling\ldots};
+					\node[seg, fill=UCMBlue!10, anchor=north] (c) at (b.south) {\#\#\# Input:\\ Ocassion};
+					\node[seg, fill=AccentGreen!20, anchor=north] (d) at (c.south) {\#\#\# Response:\\ The correct spelling is 'Occasion.'};
+					\node[font=\scriptsize\bfseries, UCMNavy, anchor=north west] (t) at ($(d.south west)+(0,-0.12)$) {Plantilla Phi-3};
+					\node[seg, fill=UCMBlue!20, anchor=north west] (e) at ($(t.south west)+(0,0)$) {<|user|>\\ Identify the correct spelling\ldots : 'Ocassion'};
+					\node[seg, fill=AccentGreen!20, anchor=north] (f) at (e.south) {<|assistant|>\\ The correct spelling is 'Occasion.'};
+				\end{tikzpicture}
+			\end{center}
+			\scriptsize
+			La plantilla es arbitraria, pero debe ser \textbf{idéntica} al entrenar y al usar el modelo.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Armar los Lotes: Relleno, Desplazamiento y $-100$}
+	\begin{center}
+		\begin{tikzpicture}[x=0.98cm,y=0.62cm]
+			\tikzset{c/.style={draw=UCMNavy, minimum width=0.94cm, minimum height=0.5cm, inner sep=0pt, font=\tiny}}
+			\node[font=\scriptsize\bfseries, UCMNavy] at (2,1) {\texttt{inputs}};
+			\node[font=\scriptsize\bfseries, UCMNavy] at (9,1) {\texttt{targets} (desplazados en 1)};
+			\foreach \v [count=\i from 0] in {0,1,2,3,4} \node[c, fill=UCMBlue!20] at (\i,0) {\v};
+			\foreach \v [count=\i from 0] in {5,6} \node[c, fill=UCMBlue!20] at (\i,-1) {\v};
+			\foreach \i in {2,3,4} \node[c, fill=mitgray!35] at (\i,-1) {50256};
+			\foreach \v [count=\i from 0] in {7,8,9} \node[c, fill=UCMBlue!20] at (\i,-2) {\v};
+			\foreach \i in {3,4} \node[c, fill=mitgray!35] at (\i,-2) {50256};
+			\foreach \v [count=\i from 7] in {1,2,3,4} \node[c, fill=UCMBlue!20] at (\i,0) {\v};
+			\node[c, fill=AccentGreen!30] at (11,0) {50256};
+			\node[c, fill=UCMBlue!20] at (7,-1) {6}; \node[c, fill=AccentGreen!30] at (8,-1) {50256};
+			\foreach \i in {9,10,11} \node[c, fill=StanfordRed!20] at (\i,-1) {$-100$};
+			\node[c, fill=UCMBlue!20] at (7,-2) {8}; \node[c, fill=UCMBlue!20] at (8,-2) {9}; \node[c, fill=AccentGreen!30] at (9,-2) {50256};
+			\foreach \i in {10,11} \node[c, fill=StanfordRed!20] at (\i,-2) {$-100$};
+			\draw[arr] (4.75,-1)--(6.25,-1);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\small
+			\begin{itemize}
+				\item Cada lote se rellena hasta \textbf{su} secuencia más larga, no hasta la más larga del conjunto.
+				\item Relleno $=$ \texttt{<|endoftext|>} (id 50256).
+				\item {\color{AccentGreen}\textbf{Primer 50256}}: se conserva; enseña al modelo a \textbf{detenerse}.
+				\item {\color{StanfordRed}\textbf{Los demás}}: $-100$, no cuentan en la pérdida.
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{Sin el primer \texttt{<|endoftext|>}}
+				\small
+				El modelo nunca vería el fin de una respuesta y generaría hasta agotar \texttt{max\_new\_tokens}.
+			\end{block}
+			\small
+			Formas reales de los lotes: $(8,61)$, $(8,76)$, $(8,73)$\ldots\ El largo varía entre lotes.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{La Función \emph{collate} en PyTorch}
+	\begin{columns}[T]
+		\begin{column}{0.58\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+def custom_collate_fn(batch, pad_token_id=50256, ignore_index=-100,
+                      allowed_max_length=None, device="cpu"):
+    batch_max_length = max(len(item)+1 for item in batch)
+    inputs_lst, targets_lst = [], []
+    for item in batch:
+        new_item = item.copy()
+        new_item += [pad_token_id]               # fin de respuesta
+        padded = (new_item + [pad_token_id] *
+                  (batch_max_length - len(new_item)))
+        inputs = torch.tensor(padded[:-1])
+        targets = torch.tensor(padded[1:])       # desplazados en 1
+
+        mask = targets == pad_token_id           # ignorar el relleno,
+        indices = torch.nonzero(mask).squeeze()  # salvo el primero
+        if indices.numel() > 1:
+            targets[indices[1:]] = ignore_index
+
+        if allowed_max_length is not None:
+            inputs = inputs[:allowed_max_length]
+            targets = targets[:allowed_max_length]
+        inputs_lst.append(inputs)
+        targets_lst.append(targets)
+    return (torch.stack(inputs_lst).to(device),
+            torch.stack(targets_lst).to(device))
+\end{verbatim}
+			\end{tcolorbox}
+		\end{column}
+		\begin{column}{0.4\textwidth}
+			\small
+			\begin{itemize}
+				\item Se entrega al \texttt{DataLoader} como \texttt{collate\_fn}.
+				\item \texttt{allowed\_max\_length=1024}: límite de contexto de GPT-2.
+				\item \texttt{functools.partial} fija \texttt{device} y el largo máximo.
+			\end{itemize}
+			\begin{block}{\texttt{ignore\_index} $=-100$}
+				\small
+				Es el valor por defecto de \texttt{cross\_entropy} en PyTorch: las posiciones con esa etiqueta no aportan a la suma \textbf{ni} al promedio.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{La Pérdida: ¿Qué Tokens Enseñan?}
+	\formula{
+		\[
+		\mathcal{L}_{\text{SFT}}=-\frac{1}{\sum_t m_t}\sum_{t} m_t\,\log p_\theta\big(x_{t}\mid x_{<t}\big),
+		\qquad m_t=\begin{cases}0 & \text{si el objetivo es } -100\\ 1 & \text{en otro caso}\end{cases}
+		\]
+	}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm]
+			\tikzset{s/.style={draw=UCMNavy, minimum height=0.5cm, inner sep=0pt, font=\tiny, anchor=west}}
+			\node[font=\scriptsize, anchor=east] at (-0.15,0) {Solo relleno};
+			\node[s, fill=UCMBlue!25, minimum width=6.6cm] at (0,0) {instrucción $+$ entrada \ ($m=1$)};
+			\node[s, fill=AccentGreen!30, minimum width=2.6cm] at (6.6,0) {respuesta \ ($m=1$)};
+			\node[s, fill=StanfordRed!15, minimum width=2.2cm] at (9.2,0) {relleno \ ($m=0$)};
+			\node[font=\scriptsize, anchor=east] at (-0.15,-0.75) {Con instrucción};
+			\node[s, fill=StanfordRed!15, minimum width=6.6cm] at (0,-0.75) {instrucción $+$ entrada \ ($m=0$)};
+			\node[s, fill=AccentGreen!30, minimum width=2.6cm] at (6.6,-0.75) {respuesta \ ($m=1$)};
+			\node[s, fill=StanfordRed!15, minimum width=2.2cm] at (9.2,-0.75) {relleno \ ($m=0$)};
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Comprobación con dos clases}
+				\scriptsize
+				\setlength{\tabcolsep}{4pt}
+				\begin{tabular}{lcc}
+					\toprule
+					Ejemplos & Etiquetas & Pérdida\\
+					\midrule
+					2 & $[0,1]$ & 1.1269\\
+					3 & $[0,1,1]$ & 0.7936\\
+					3, el último ignorado & $[0,1,-100]$ & \textbf{1.1269}\\
+					\bottomrule
+				\end{tabular}
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{¿Enmascarar también la instrucción?}
+				\small
+				Es común: concentra la señal en la respuesta. En el ejemplo de ``Ocassion'', 43 de 57 tokens son instrucción. No siempre mejora; conviene compararlo en validación.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Entrenar: el Mismo Bucle del Preentrenamiento}
+	\begin{columns}[T]
+		\begin{column}{0.52\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+BASE_CONFIG = {"vocab_size": 50257, "context_length": 1024,
+               "drop_rate": 0.0, "qkv_bias": True}
+BASE_CONFIG.update(model_configs["gpt2-medium (355M)"])
+# emb_dim=1024, n_layers=24, n_heads=16
+
+model = GPTModel(BASE_CONFIG)
+load_weights_into_gpt(model, params)   # pesos de OpenAI
+model.to(device)
+
+optimizer = torch.optim.AdamW(model.parameters(),
+                              lr=0.00005, weight_decay=0.1)
+
+train_losses, val_losses, tokens_seen = train_model_simple(
+    model, train_loader, val_loader, optimizer, device,
+    num_epochs=2, eval_freq=5, eval_iter=5,
+    start_context=format_input(val_data[0]),
+    tokenizer=tokenizer)
+\end{verbatim}
+			\end{tcolorbox}
+			\small
+			\texttt{GPTModel} es el de la clase 3.5. Aquí se ajustan \textbf{todos} los parámetros; no se agrega ninguna capa.
+		\end{column}
+		\begin{column}{0.46\textwidth}
+			\begin{block}{Tiempo para 2 épocas}
+				\scriptsize
+				\setlength{\tabcolsep}{4pt}
+				\begin{tabular}{lcc}
+					\toprule
+					Dispositivo & 355\,M & 124\,M\\
+					\midrule
+					CPU (M3 MacBook Air) & 15.78 min & 5.74 min\\
+					GPU (M3 MacBook Air) & 10.77 min & 3.73 min\\
+					GPU (L4) & 1.83 min & 0.69 min\\
+					GPU (A100) & 0.86 min & 0.39 min\\
+					\bottomrule
+				\end{tabular}
+			\end{block}
+			\small
+			\begin{itemize}
+				\item ¿Por qué no GPT-2 small? Con 124\,M las respuestas no alcanzan una calidad razonable.
+				\item Tasa de aprendizaje $5\cdot10^{-5}$: pasos pequeños para no destruir $\theta_0$.
+			\end{itemize}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Curvas de Pérdida: Dónde Detenerse}
+	\begin{columns}[T]
+		\begin{column}{0.6\textwidth}
+			\begin{center}
+				\begin{tikzpicture}
+					\begin{axis}[width=\textwidth, height=5.9cm, xmin=0, xmax=232, ymin=0, ymax=1.3,
+						xlabel={paso de entrenamiento}, ylabel={entropía cruzada},
+						legend style={font=\tiny, at={(0.98,0.98)}, anchor=north east},
+						tick label style={font=\tiny}, label style={font=\scriptsize}, grid=major, grid style={mitgray!30}]
+						\addplot[UCMBlue, thick] coordinates {(5,1.174)(10,.872)(15,.857)(20,.776)(25,.754)(30,.800)(35,.714)(40,.672)(45,.633)(50,.663)(55,.760)(60,.719)(65,.653)(70,.535)(75,.567)(80,.602)(85,.513)(90,.571)(95,.504)(100,.507)(105,.568)(110,.562)(115,.519)(120,.437)(125,.454)(130,.447)(135,.406)(140,.407)(145,.373)(150,.381)(155,.419)(160,.414)(165,.380)(170,.327)(175,.338)(180,.390)(185,.417)(190,.340)(195,.326)(200,.310)(205,.353)(210,.367)(215,.393)(220,.300)(225,.346)(230,.299)};
+						\addplot[StanfordRed, thick, dashed] coordinates {(5,1.103)(10,.944)(15,.906)(20,.881)(25,.859)(30,.836)(35,.809)(40,.806)(45,.789)(50,.783)(55,.763)(60,.743)(65,.735)(70,.732)(75,.736)(80,.731)(85,.715)(90,.696)(95,.687)(100,.682)(105,.674)(110,.669)(115,.665)(120,.670)(125,.686)(130,.681)(135,.677)(140,.676)(145,.677)(150,.674)(155,.676)(160,.686)(165,.688)(170,.679)(175,.668)(180,.657)(185,.659)(190,.650)(195,.635)(200,.632)(205,.628)(210,.628)(215,.635)(220,.648)(225,.663)(230,.657)};
+						\addplot[UCMNavy, densely dotted, thick, forget plot] coordinates {(116,0)(116,1.3)};
+						\node[font=\tiny, UCMNavy, anchor=south west] at (axis cs:117,0.02) {fin de la época 1};
+						\legend{entrenamiento, validación}
+					\end{axis}
+				\end{tikzpicture}
+			\end{center}
+			\scriptsize Registro del cuaderno \texttt{ch07} (evaluación cada 5 pasos; se omite el paso 0, con pérdida 2.6).
+		\end{column}
+		\begin{column}{0.38\textwidth}
+			\begin{block}{Lectura}
+				\small
+				\begin{itemize}
+					\item Antes de entrenar: 3.83 y 3.76.
+					\item La mayor caída ocurre en los primeros 20 pasos.
+					\item Tras la época 1 la brecha crece (0.30 vs.\ 0.66): \textbf{sobreajuste} leve.
+				\end{itemize}
+			\end{block}
+			\begin{block}{Si la brecha crece más}
+				\small
+				Detención temprana, menos épocas, más datos o menos parámetros entrenables (LoRA).
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Evaluar Respuestas Abiertas}
+	\small
+	Ya no hay una clase correcta que contar: hay muchas respuestas válidas. Tres casos del conjunto de prueba:
+	\begin{center}
+		\footnotesize
+		\begin{tabular}{p{3.2cm}p{3.6cm}p{3.8cm}c}
+			\toprule
+			Instrucción & Referencia & GPT-2 medium ajustado & Juez\\
+			\midrule
+			Reescribir con un símil: ``The car is very fast'' & \emph{as fast as lightning} & \emph{as fast as a bullet} & 85\\
+			¿Nube típica de las tormentas? & \emph{cumulonimbus} & \emph{a cumulus cloud} & 40\\
+			Autor de ``Pride and Prejudice'' & \emph{Jane Austen} & \emph{\ldots is Jane Austen} & 95\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Tres familias de evaluación}
+				\small
+				\begin{itemize}
+					\item \textbf{Pruebas con respuesta corta}: MMLU.
+					\item \textbf{Preferencia humana}: Chatbot Arena.
+					\item \textbf{Otro LLM como juez}: AlpacaEval.
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{alertblock}{Forma correcta, hecho incorrecto}
+				\small
+				La segunda respuesta sigue la instrucción a la perfección y se equivoca en el dato. El ajuste enseñó a \textbf{responder}, no meteorología. Volveremos a esto con RAG.
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Un LLM Como Juez}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\node[smallbox, minimum width=2.1cm] (i) at (0,1.1) {instrucción};
+					\node[smallbox, minimum width=2.1cm, fill=AccentGreen!20] (r) at (0,0.3) {referencia};
+					\node[smallbox, minimum width=2.1cm, fill=UCMBlue!20] (m) at (0,-0.5) {respuesta\\ del modelo};
+					\node[box, minimum width=1.9cm, minimum height=1.1cm, fill=StanfordRed!15, draw=StanfordRed] (j) at (3.1,0.3) {\textbf{Juez}\\ Llama 3 8B\\ (ollama, $\tau=0$)};
+					\node[smallbox] (s) at (5.3,0.3) {puntaje\\ 0--100};
+					\draw[arr] (i.east)--(j.west); \draw[arr] (r)--(j); \draw[arr] (m.east)--(j.west); \draw[arr] (j)--(s);
+				\end{tikzpicture}
+			\end{center}
+			\begin{block}{\emph{Prompt} del juez}
+				\scriptsize
+				\texttt{Given the input \{...\} and correct output \{...\}, score the model response \{...\} on a scale from 0 to 100, where 100 is the best score. Respond with the integer number only.}
+			\end{block}
+			\small
+			Una rúbrica explícita (escala 1--5 con una descripción por nivel) da puntajes menos ruidosos.
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{center}
+				\begin{tikzpicture}
+					\begin{axis}[width=4.6cm, height=2.5cm, xbar, bar width=9pt, xmin=0, xmax=105, scale only axis,
+						ytick={0,1,2}, yticklabels={Llama 3 8B\\ \emph{instruct}, Llama 3 8B\\ base, GPT-2\\ medium SFT}, yticklabel style={align=right},
+						xlabel={puntaje medio (110 respuestas)}, enlarge y limits=0.3,
+						nodes near coords, nodes near coords style={font=\tiny},
+						/pgf/number format/fixed, /pgf/number format/precision=2, /pgf/number format/fixed zerofill,
+						xticklabel style={/pgf/number format/precision=0},
+						tick label style={font=\tiny}, label style={font=\scriptsize}]
+						\addplot[fill=UCMBlue!70, draw=UCMNavy] coordinates {(82.65,0) (58.51,1) (49.45,2)};
+					\end{axis}
+				\end{tikzpicture}
+			\end{center}
+			\begin{alertblock}{El juez también se equivoca}
+				\small
+				Prefiere ciertos estilos y largos, y favorece textos parecidos a los suyos. Antes de confiar en él hay que \textbf{validarlo contra anotación humana} (caso 3.6, tarea T1).
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{Ajuste Eficiente: LoRA y QLoRA}
+
+\begin{frame}{El Problema: Ajustar Todo es Caro}
+	\begin{columns}[T]
+		\begin{column}{0.46\textwidth}
+			\begin{block}{Memoria por parámetro}
+				\small
+				Con Adam, cada parámetro entrenable guarda su peso, su gradiente y dos momentos:
+				\[
+				\underbrace{16}_{\text{peso}}+\underbrace{16}_{\text{gradiente}}+\underbrace{64}_{\text{Adam}}=96\ \text{bits}.
+				\]
+				Un modelo de 7\,B necesita $7\cdot10^9\times 12$ bytes $=84$\,GB, sin contar activaciones.
+			\end{block}
+		\end{column}
+		\begin{column}{0.52\textwidth}
+			\begin{block}{PEFT: \emph{Parameter-Efficient Fine-Tuning}}
+				\small
+				Congelar $\theta_0$ y entrenar pocos parámetros adicionales.
+				\begin{itemize}
+					\item Menos memoria y almacenamiento.
+					\item Mitiga el olvido catastrófico: $\theta_0$ queda intacto.
+					\item Buen desempeño con pocos datos.
+				\end{itemize}
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vspace{0.25cm}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm]
+			\tikzset{f/.style={box, minimum width=3.0cm, minimum height=0.95cm}}
+			\node[box, fill=UCMNavy, text=white, minimum width=2.6cm] (r) at (0,0) {\textbf{PEFT}};
+			\node[f, fill=AccentGreen!20] (a) at (-5.1,-1.45) {\textbf{Aditivos}\\ adaptadores,\\ \emph{soft prompts}};
+			\node[f, fill=mitgray!25] (b) at (-1.7,-1.45) {\textbf{Selectivos}\\ entrenar solo un\\ subconjunto de $\theta_0$};
+			\node[f, fill=StanfordRed!15, draw=StanfordRed] (c) at (1.7,-1.45) {\textbf{Reparametrizados}\\ LoRA, DoRA};
+			\node[f, fill=UCMBlue!20] (d) at (5.1,-1.45) {\textbf{Híbridos}\\ combinan los\\ anteriores};
+			\foreach \n in {a,b,c,d} \draw[arr] (r.south) -- ++(0,-0.2) -| (\n.north);
+		\end{tikzpicture}
+	\end{center}
+\end{frame}
+
+\begin{frame}{LoRA: Actualizaciones de Rango Bajo}
+	\formula{
+		\[
+		\mathbf{W}=\mathbf{W}_0+\Delta\mathbf{W}\approx \mathbf{W}_0+\frac{\alpha}{r}\,\mathbf{B}\mathbf{A},
+		\qquad \mathbf{B}\in\R^{d_{\text{out}}\times r},\quad \mathbf{A}\in\R^{r\times d_{\text{in}}},\quad r\ll \min(d_{\text{in}},d_{\text{out}})
+		\]
+	}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm]
+			\node[draw=UCMNavy, fill=mitgray!30, minimum width=2.1cm, minimum height=2.1cm, font=\scriptsize, align=center] (w) at (0,0) {$\mathbf{W}_0$\\[2pt] \faLock\ congelada};
+			\node at (1.5,0) {$+$};
+			\node[font=\scriptsize] at (1.95,0) {$\dfrac{\alpha}{r}$};
+			\node[draw=StanfordRed, fill=StanfordRed!20, minimum width=0.4cm, minimum height=2.1cm, font=\scriptsize] (b) at (2.6,0) {$\mathbf{B}$};
+			\node[draw=StanfordRed, fill=StanfordRed!20, minimum width=2.1cm, minimum height=0.4cm, font=\scriptsize] (a) at (4.1,0.85) {$\mathbf{A}$};
+			\node at (5.6,0) {$=$};
+			\node[draw=UCMNavy, fill=AccentGreen!20, minimum width=2.1cm, minimum height=2.1cm, font=\scriptsize] (f) at (7.1,0) {$\mathbf{W}$};
+			\draw[decorate, decoration={brace, amplitude=3pt, mirror}, UCMNavy] (b.south west)++(0,-0.06) -- ++(0.4,0) node[midway, below=3pt, font=\tiny] {$r$};
+			\draw[decorate, decoration={brace, amplitude=3pt}, UCMNavy] (a.north east)++(0.06,0) -- ++(0,-0.4) node[midway, right=3pt, font=\tiny] {$r$};
+			\node[font=\tiny, below=1pt of w] {$d_{\text{out}}\times d_{\text{in}}$};
+			\node[font=\scriptsize, align=left, anchor=west] at (8.6,0) {Capa $1024\times1024$, $r=16$:\\[2pt] completa: $1\,048\,576$\\ LoRA: $2\cdot1024\cdot16=32\,768$\\[2pt] \textbf{32 veces menos}};
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Inicialización}
+				\small
+				$\mathbf{A}$ aleatoria (Kaiming) y $\mathbf{B}=\mathbf{0}$: al empezar, $\Delta\mathbf{W}=\mathbf{0}$ y el modelo es exactamente el preentrenado.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Al terminar}
+				\small
+				Se puede \textbf{fusionar} $\mathbf{W}_0+\frac{\alpha}{r}\mathbf{BA}$ en una sola matriz: inferencia sin costo extra. O guardar solo $(\mathbf{A},\mathbf{B})$ por tarea.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{LoRA en PyTorch}
+	\begin{columns}[T]
+		\begin{column}{0.54\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+class LinearLoRA(nn.Module):
+    def __init__(self, linear, r, alpha):
+        super().__init__()
+        self.linear = linear                   # W0
+        for p in linear.parameters():
+            p.requires_grad = False            # congelada
+        self.A = nn.Parameter(
+            torch.empty(r, linear.in_features))
+        nn.init.kaiming_uniform_(self.A, a=math.sqrt(5))
+        self.B = nn.Parameter(
+            torch.zeros(linear.out_features, r))
+        self.escala = alpha / r
+
+    def forward(self, x):
+        delta = x @ self.A.T @ self.B.T        # (.., d_out)
+        return self.linear(x) + self.escala * delta
+\end{verbatim}
+			\end{tcolorbox}
+			\small
+			Nunca se forma $\mathbf{BA}$: se multiplica primero por $\mathbf{A}$ y luego por $\mathbf{B}$, con costo $O(r(d_{\text{in}}+d_{\text{out}}))$ por token.
+		\end{column}
+		\begin{column}{0.44\textwidth}
+			\begin{block}{GPT-2 medium: 354.8\,M parámetros}
+				\scriptsize
+				LoRA en las 6 capas lineales de cada bloque ($\mathbf{W}_q,\mathbf{W}_k,\mathbf{W}_v$, salida y las dos de la FFN):
+				\smallskip
+
+				\begin{tabular}{rrr}
+					\toprule
+					$r$ & Entrenables & \% del total\\
+					\midrule
+					4 & 1\,769\,472 & 0.50\\
+					8 & 3\,538\,944 & 1.00\\
+					16 & 7\,077\,888 & 1.99\\
+					32 & 14\,155\,776 & 3.99\\
+					64 & 28\,311\,552 & 7.98\\
+					\bottomrule
+				\end{tabular}
+			\end{block}
+			\begin{alertblock}{Límites}
+				\small
+				$r$ se elige en validación. Si la tarea exige cambiar mucho las representaciones internas, un rango bajo puede no alcanzar.
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{QLoRA y DoRA}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{QLoRA: cuantizar lo congelado}
+				\small
+				$\mathbf{W}_0$ se guarda en \textbf{4 bits}; el gradiente atraviesa la matriz cuantizada y solo actualiza $\mathbf{A}$ y $\mathbf{B}$, en 16 bits.
+			\end{block}
+			\begin{center}
+				\begin{tikzpicture}
+					\begin{axis}[width=0.98\textwidth, height=3.3cm, xbar, bar width=9pt, xmin=0, xmax=118,
+						ytick={0,1}, yticklabels={QLoRA, completo}, enlarge y limits=0.55,
+						xlabel={bits por parámetro}, nodes near coords, nodes near coords style={font=\tiny},
+						/pgf/number format/fixed, tick label style={font=\tiny}, label style={font=\scriptsize}]
+						\addplot[fill=UCMBlue!70, draw=UCMNavy] coordinates {(5.2,0) (96,1)};
+					\end{axis}
+				\end{tikzpicture}
+			\end{center}
+			\small
+			Unas 18 veces menos: para 7\,B, de 84\,GB a $\approx4.6$\,GB. Cabe en una GPU de consumo.
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{DoRA: separar magnitud y dirección}
+				\small
+				\[
+				\mathbf{W}=\mathbf{m}\odot\frac{\mathbf{W}_0+\mathbf{BA}}{\lVert\mathbf{W}_0+\mathbf{BA}\rVert_{\text{col}}}
+				\]
+				LoRA ajusta la \textbf{dirección} y un vector $\mathbf{m}$ entrenable, la \textbf{magnitud}. Se acerca más al ajuste completo.
+			\end{block}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\draw[-{Stealth[length=2mm]}, thick, mitgray] (0,0)--(2.4,0.35) node[right, font=\scriptsize, black] {$\mathbf{w}_0$};
+					\draw[-{Stealth[length=2mm]}, thick, StanfordRed] (2.4,0.35)--(1.9,1.2) node[midway, right, font=\scriptsize] {$\mathbf{BA}$};
+					\draw[-{Stealth[length=2mm]}, thick, UCMBlue] (0,0)--(1.9,1.2);
+					\draw[-{Stealth[length=2mm]}, very thick, UCMNavy] (0,0)--(1.18,0.745) node[above left, font=\scriptsize] {$\mathbf{w}$ (largo $m$)};
+				\end{tikzpicture}
+			\end{center}
+			\small
+			En \texttt{peft}: \texttt{LoraConfig(r=16, lora\_alpha=16, use\_dora=True)}.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Un Modelo Base, Muchos Adaptadores}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.95, transform shape]
+			\node[smallbox, minimum width=2.6cm] (q1) at (0,1.2) {``Resume este informe''};
+			\node[smallbox, minimum width=2.6cm] (q2) at (0,0) {``Corrige la ortografía''};
+			\node[smallbox, minimum width=2.6cm] (q3) at (0,-1.2) {``¿Positivo o negativo?''};
+			\node[box, minimum width=2.4cm, fill=StanfordRed!20, draw=StanfordRed] (a1) at (4.2,1.2) {$(\mathbf{A}_1,\mathbf{B}_1)$ resumen};
+			\node[box, minimum width=2.4cm, fill=AccentGreen!25, draw=AccentGreen] (a2) at (4.2,0) {$(\mathbf{A}_2,\mathbf{B}_2)$ edición};
+			\node[box, minimum width=2.4cm, fill=UCMBlue!25] (a3) at (4.2,-1.2) {$(\mathbf{A}_3,\mathbf{B}_3)$ sentimiento};
+			\node[box, fill=mitgray!30, minimum width=2.6cm, minimum height=3.0cm] (w) at (8.4,0) {\textbf{Modelo base}\\[3pt] $\theta_0$ \faLock\\[3pt] una sola copia\\ en memoria};
+			\node[smallbox, minimum width=1.8cm] (o) at (11.8,0) {respuesta};
+			\foreach \i in {1,2,3}{\draw[arr] (q\i)--(a\i); \draw[arr] (a\i.east)--(a\i.east -| w.west);}
+			\draw[arr] (w)--(o);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Ventaja operativa}
+				\small
+				Cada adaptador ocupa megabytes, no gigabytes. Un servidor atiende varias tareas o clientes cambiando solo $(\mathbf{A}_i,\mathbf{B}_i)$.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{alertblock}{Combinar adaptadores}
+				\small
+				Se pueden concatenar o sumar con pesos, pero el resultado \textbf{hereda vicios}: un adaptador entrenado con respuestas de una oración acorta también las del chat.
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{Alineamiento con Preferencias}
+
+\begin{frame}{Después del SFT: Aprender Preferencias}
+	\small
+	El SFT imita \textbf{una} respuesta de referencia. Muchas veces es más fácil decir cuál de dos respuestas es mejor: $y_w\succ y_l$.
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.92, transform shape]
+			\node[font=\scriptsize\bfseries, UCMNavy, anchor=east] at (-1.4,1.3) {RLHF (PPO)};
+			\node[box, minimum width=2.3cm, fill=mitgray!25] (d1) at (0,1.3) {preferencias\\ $(x,y_w,y_l)$};
+			\node[box, minimum width=2.3cm, fill=StanfordRed!15, draw=StanfordRed] (r) at (3.4,1.3) {modelo de\\ recompensa $R_\phi$};
+			\node[box, minimum width=2.3cm, fill=UCMBlue!20] (p) at (6.8,1.3) {política $\pi_\theta$\\ genera $y$};
+			\node[box, minimum width=2.3cm, fill=AccentGreen!20] (f1) at (10.4,1.3) {LLM alineado};
+			\draw[arr] (d1)--(r); \draw[arr] ($(r.east)+(0,0.15)$)--($(p.west)+(0,0.15)$); \draw[arr] (p)--(f1);
+			\draw[arr] ($(p.west)+(0,-0.15)$)--($(r.east)+(0,-0.15)$);
+			\node[font=\tiny, UCMNavy] at (5.1,1.75) {recompensa}; \node[font=\tiny, UCMNavy] at (5.1,0.88) {respuestas};
+			\node[font=\scriptsize\bfseries, UCMNavy, anchor=east] at (-1.4,-0.2) {DPO};
+			\node[box, minimum width=2.3cm, fill=mitgray!25] (d2) at (0,-0.2) {preferencias\\ $(x,y_w,y_l)$};
+			\node[box, minimum width=5.7cm, fill=UCMBlue!20] (l) at (5.1,-0.2) {máxima verosimilitud directa sobre $\pi_\theta$};
+			\node[box, minimum width=2.3cm, fill=AccentGreen!20] (f2) at (10.4,-0.2) {LLM alineado};
+			\draw[arr] (d2)--(l); \draw[arr] (l)--(f2);
+		\end{tikzpicture}
+	\end{center}
+	\formula{
+		\footnotesize
+		\[
+		\mathcal{L}_{\text{DPO}}=-\,\mathbb{E}\left[\log\sigma\!\left(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\right)\right]
+		\]
+	}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\footnotesize
+			\textbf{PPO}: limita cada paso recortando la razón $\pi_\theta/\pi_{\text{ant}}$ a $[1-\epsilon,1+\epsilon]$. Potente, pero costoso y sensible a hiperparámetros.
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\footnotesize
+			\textbf{DPO}: sin modelo de recompensa. $\pi_{\text{ref}}$ es el modelo SFT congelado; con $\beta$ mayor, $\pi_\theta$ se aleja menos de él.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{RAG: Generación Aumentada por Recuperación}
+
+\begin{frame}{¿Por Qué Recuperar?}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{alertblock}{Lo que el ajuste fino no resuelve}
+				\small
+				\bad\ \textbf{Datos posteriores} al entrenamiento.\\
+				\bad\ \textbf{Datos privados}: reglamentos, fichas, contratos.\\
+				\bad\ \textbf{Datos que cambian}: habría que reentrenar.\\
+				\bad\ \textbf{Trazabilidad}: los pesos no citan fuentes.
+			\end{alertblock}
+			\begin{block}{La idea}
+				\small
+				Separar \textbf{saber} (un índice que se edita) de \textbf{hablar} (el LLM). Es pasar de una prueba de memoria a una prueba con apuntes.
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\node[smallbox, minimum width=2.3cm] (q) at (0,0) {pregunta $x$};
+					\node[box, minimum width=2.3cm, fill=AccentGreen!20] (r) at (0,-1.25) {\textbf{Recuperador}\\ $p_\eta(z\mid x)$};
+					\node[cylinder, shape border rotate=90, aspect=0.25, draw=UCMNavy, fill=mitgray!25, font=\scriptsize, align=center, minimum height=1.1cm, minimum width=1.5cm] (d) at (3.4,-1.25) {índice};
+					\node[smallbox, minimum width=2.3cm, fill=StanfordRed!10, draw=StanfordRed] (z) at (0,-2.45) {fragmentos $z_1,\ldots,z_k$};
+					\node[box, minimum width=2.3cm, fill=UCMBlue!20] (g) at (0,-3.65) {\textbf{Generador}\\ $p_\theta(y\mid x,z)$};
+					\node[smallbox] (y) at (3.4,-3.65) {respuesta $y$};
+					\draw[arr] (q)--(r); \draw[arr] (d)--(r); \draw[arr] (r)--(z); \draw[arr] (z)--(g); \draw[arr] (g)--(y);
+					\draw[arr] (q.west) -- ++(-0.6,0) |- (g.west);
+				\end{tikzpicture}
+			\end{center}
+		\end{column}
+	\end{columns}
+	\formula{
+		\small
+		\[
+		p(y\mid x)\approx\sum_{z\,\in\,\text{top-}k}p_\eta(z\mid x)\;p_\theta(y\mid x,z)
+		\qquad\text{(Lewis et al., 2020)}
+		\]
+	}
+	\footnotesize
+	En la práctica casi siempre se \textbf{concatenan} los $k$ fragmentos en un solo \emph{prompt}, en lugar de marginalizar.
+\end{frame}
+
+\begin{frame}{El Flujo RAG Completo}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.9, transform shape]
+			\tikzset{st/.style={box, minimum width=2.15cm, minimum height=0.95cm}}
+			\begin{scope}[on background layer]
+				\fill[mitgray!12, rounded corners=4pt] (-1.35,0.75) rectangle (12.75,2.75);
+				\fill[UCMBlue!8, rounded corners=4pt] (-1.35,-2.85) rectangle (12.75,0.25);
+			\end{scope}
+			\node[font=\scriptsize\bfseries, UCMNavy, anchor=west] at (-1.25,2.5) {Fuera de línea: indexar (una vez y al cambiar los datos)};
+			\node[font=\scriptsize\bfseries, UCMNavy, anchor=west] at (-1.25,0.0) {En línea: por cada consulta};
+			\node[st, fill=white] (doc) at (0,1.5) {\faFile*[regular]\ documentos\\ PDF, web, tablas};
+			\node[st, fill=AccentGreen!20] (ch) at (3.0,1.5) {\textbf{1a.} fragmentar};
+			\node[st, fill=AccentGreen!20] (em) at (6.0,1.5) {\textbf{1b.} codificar\\ $\mathbf{d}_i=f(z_i)$};
+			\node[cylinder, shape border rotate=90, aspect=0.2, draw=UCMNavy, fill=UCMBlue!25, font=\scriptsize, align=center, minimum height=1.2cm, minimum width=2.0cm] (db) at (9.4,1.45) {base\\ vectorial};
+			\draw[arr] (doc)--(ch); \draw[arr] (ch)--(em); \draw[arr] (em)--(db.west |- em);
+			\node[st, fill=white] (q) at (0,-0.85) {pregunta $x$};
+			\node[st, fill=AccentGreen!20] (qe) at (3.0,-0.85) {\textbf{2.} procesar\\ $\mathbf{q}=f(x)$};
+			\node[st, fill=UCMBlue!25] (s) at (9.4,-0.85) {\textbf{3.} buscar y\\ ordenar (top-$k$)};
+			\node[st, fill=StanfordRed!15, draw=StanfordRed] (p) at (9.4,-2.0) {\textbf{4.} aumentar\\ el \emph{prompt}};
+			\node[st, fill=UCMNavy!25] (l) at (6.0,-2.0) {\textbf{5.} LLM genera};
+			\node[st, fill=white] (a) at (3.0,-2.0) {respuesta\\ con citas};
+			\draw[arr] (q)--(qe); \draw[arr] (qe)--(s); \draw[arr] (db)--(s); \draw[arr] (s)--(p); \draw[arr] (p)--(l); \draw[arr] (l)--(a);
+			\draw[arr] (q.south) -- ++(0,-1.28) -| ($(p.south)+(0.6,0)$);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\footnotesize
+			\begin{itemize}
+				\item El \textbf{mismo} codificador $f$ para fragmentos y preguntas.
+				\item Actualizar el conocimiento $=$ reindexar un documento.
+			\end{itemize}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\footnotesize
+			\begin{itemize}
+				\item El LLM no cambia: se puede reemplazar sin tocar el índice.
+				\item Cada etapa puede fallar por separado, y se evalúa por separado.
+			\end{itemize}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Paso 1: Fragmentar y Codificar}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.88, transform shape]
+			\node[font=\scriptsize, anchor=east] at (-0.1,0) {documento};
+			\fill[mitgray!25, draw=UCMNavy] (0,-0.2) rectangle (9.6,0.2);
+			\foreach \i/\c in {0/UCMBlue!35,1/AccentGreen!35,2/UCMBlue!35,3/AccentGreen!35}{
+				\pgfmathsetmacro{\x}{\i*2.2}
+				\pgfmathsetmacro{\y}{-0.65-mod(\i,2)*0.5}
+				\fill[\c, draw=UCMNavy] (\x,\y-0.2) rectangle (\x+3.0,\y+0.2);
+				\pgfmathtruncatemacro{\j}{\i+1}
+				\node[font=\tiny] at (\x+1.5,\y) {fragmento $z_{\j}$};
+			}
+			\draw[StanfordRed, densely dashed] (2.2,0.35)--(2.2,-1.5) (3.0,0.35)--(3.0,-1.5);
+			\node[font=\tiny, StanfordRed] at (2.6,0.48) {solapamiento};
+			\node[box, minimum width=1.5cm, fill=AccentGreen!20] (f) at (11.2,-0.6) {codificador\\ $f$};
+			\draw[arr] (9.75,-0.6)--(f);
+			\node[font=\scriptsize] (v) at (13.2,-0.6) {$\mathbf{d}_i\in\R^{d}$};
+			\draw[arr] (f)--(v);
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{¿De qué tamaño?}
+				\small
+				\begin{itemize}
+					\item \textbf{Muy chico}: pierde el contexto (``este plazo'', ¿cuál?).
+					\item \textbf{Muy grande}: un solo vector mezcla temas y gasta ventana de contexto.
+					\item Punto de partida habitual: 200--500 tokens con 10--20\% de solapamiento; cortar por sección o párrafo cuando el documento lo permite.
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{El codificador es un pariente de BERT}
+				\small
+				Transformer bidireccional (clase 3.5) ajustado para que textos con significado parecido queden cerca. Se promedian los vectores de salida y se normaliza: $\lVert\mathbf{d}_i\rVert=1$.
+			\end{block}
+			\small
+			Guarde junto al vector el \textbf{texto} y los \textbf{metadatos} (fuente, página, fecha, permisos): sin ellos no hay citas ni filtros.
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Paso 3: Recuperar por Significado o por Palabras}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Densa: similitud coseno}
+				\small
+				\vspace{-0.2cm}
+				\[
+				s(x,z_i)=\frac{\mathbf{q}^\top\mathbf{d}_i}{\lVert\mathbf{q}\rVert\,\lVert\mathbf{d}_i\rVert}
+				\]
+				\good\ Sinónimos y paráfrasis.\\
+				\bad\ Códigos, siglas y nombres poco frecuentes.
+			\end{block}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm, scale=0.92]
+					\draw[-{Stealth[length=1.5mm]}, mitgray] (-0.2,0)--(4.6,0); \draw[-{Stealth[length=1.5mm]}, mitgray] (0,-0.2)--(0,2.5);
+					\fill[UCMBlue!15] (0,0)--(28:2.9) arc (28:56:2.9)--cycle;
+					\draw[-{Stealth[length=2mm]}, very thick, StanfordRed] (0,0)--(42:2.8) node[right, font=\scriptsize] {$\mathbf{q}$};
+					\draw[-{Stealth[length=2mm]}, thick, UCMNavy] (0,0)--(51:2.8) node[above, font=\scriptsize] {$\mathbf{d}_1$};
+					\draw[-{Stealth[length=2mm]}, thick, UCMNavy] (0,0)--(32:2.8) node[right, font=\scriptsize] {$\mathbf{d}_2$};
+					\draw[-{Stealth[length=2mm]}, thick, mitgray] (0,0)--(8:2.8) node[right, font=\scriptsize] {$\mathbf{d}_3$};
+					\draw[-{Stealth[length=2mm]}, thick, mitgray] (0,0)--(82:2.3) node[right, font=\scriptsize] {$\mathbf{d}_4$};
+					\node[font=\tiny, UCMNavy] at (40:3.65) {top-2};
+				\end{tikzpicture}
+			\end{center}
+		\end{column}
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Dispersa: BM25}
+				\footnotesize
+				\vspace{-0.2cm}
+				\[
+				s(x,z)=\sum_{w\in x}\mathrm{idf}(w)\,\frac{f_{w,z}\,(k_1+1)}{f_{w,z}+k_1\big(1-b+b\,|z|/\ell\big)}
+				\]
+				TF-IDF con saturación y corrección por largo ($\ell$: largo medio).\\
+				\good\ Coincidencias exactas: ``art.\ 24'', ``M-eval''.\\
+				\bad\ ``Chico'' no encuentra ``\emph{small}''.
+			\end{block}
+			\begin{block}{Híbrida $+$ reordenamiento}
+				\footnotesize
+				\begin{enumerate}
+					\item Fusionar ambos \emph{rankings}: $\sum_{m}\frac{1}{60+\mathrm{rank}_m(z)}$.
+					\item Reordenar los mejores 20--50 con un codificador cruzado, que lee \tok{cls} pregunta \tok{sep} fragmento \tok{sep}.
+				\end{enumerate}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Un RAG Mínimo en Python}
+	\begin{columns}[T]
+		\begin{column}{0.54\textwidth}
+			\tiny
+			\begin{tcolorbox}[colback=LightGray, colframe=UCMNavy, arc=3pt, boxsep=1pt]
+\begin{verbatim}
+enc = SentenceTransformer("intfloat/multilingual-e5-small")
+
+# 1. indexar (docs: lista de fragmentos)
+D = enc.encode(["passage: " + d for d in docs],
+               normalize_embeddings=True)        # (6, 384)
+
+def recuperar(q, k=2):                           # 2 y 3
+    s = D @ enc.encode("query: " + q,
+                       normalize_embeddings=True)
+    return np.argsort(-s)[:k]
+
+def aumentar(q):                                 # 4
+    ctx = "\n".join(f"[{i+1}] {docs[j]}"
+                    for i, j in enumerate(recuperar(q)))
+    return ("Responde solo con el contexto y cita la "
+            "fuente [n]. Si la respuesta no está, di "
+            f"'No lo sé'.\n\nContexto:\n{ctx}"
+            f"\n\nPregunta: {q}")
+
+respuesta = llm(aumentar(q))                     # 5
+\end{verbatim}
+			\end{tcolorbox}
+			\small
+			Con pocos miles de fragmentos, un producto matricial basta. Con millones se usa búsqueda aproximada (HNSW, IVF).
+		\end{column}
+		\begin{column}{0.44\textwidth}
+			\begin{block}{\texttt{docs}: seis apuntes del curso}
+				\scriptsize
+				\begin{enumerate}
+					\item Caso 3.6: la partición M-eval tiene 1000 preguntas médicas\ldots
+					\item Caso 3.6: la partición M-val tiene 300 preguntas\ldots
+					\item Caso 3.6: el ajuste principal se repite con al menos 2 semillas\ldots
+					\item Clase 3.5: GPT-2 small tiene 124 millones de parámetros\ldots
+					\item Clase 3.5: BERT enmascara el 15\%\ldots
+					\item Clase 3.4: la atención divide los puntajes por la raíz de $d_k$\ldots
+				\end{enumerate}
+			\end{block}
+			\begin{alertblock}{Detalle que se olvida}
+				\small
+				E5 se entrenó con prefijos \texttt{query:} y \texttt{passage:}; sin ellos, recupera peor.
+			\end{alertblock}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Con y Sin Contexto: Resultados}
+	\begin{columns}[T]
+		\begin{column}{0.44\textwidth}
+			\begin{block}{Similitud, 1.ª pregunta}
+				\vspace{0.1cm}
+				\begin{tikzpicture}
+					\begin{axis}[width=\textwidth, height=3.8cm, ybar, bar width=10pt, ymin=0.7, ymax=0.95,
+						xtick={1,...,6}, xlabel={fragmento}, ylabel={coseno}, enlarge x limits=0.12,
+						nodes near coords, nodes near coords style={font=\tiny},
+						/pgf/number format/fixed, /pgf/number format/precision=3,
+						tick label style={font=\tiny}, label style={font=\scriptsize}]
+						\addplot[fill=UCMBlue!70, draw=UCMNavy] coordinates {(1,0.774) (2,0.783) (3,0.795) (4,0.892) (5,0.781) (6,0.773)};
+					\end{axis}
+				\end{tikzpicture}
+			\end{block}
+			\footnotesize
+			El eje parte en 0.7: los cosenos de E5 se concentran arriba. Importa el \textbf{orden}, no el valor absoluto.
+		\end{column}
+		\begin{column}{0.54\textwidth}
+			\begin{center}
+				\footnotesize
+				\begin{tabular}{@{}>{\raggedright}p{2.3cm}>{\raggedright}p{2.1cm}>{\raggedright\arraybackslash}p{2.2cm}@{}}
+					\toprule
+					Pregunta & Sin contexto & Con RAG\\
+					\midrule
+					¿Tamaño del GPT-2 más chico? & \bad\ ``150 millones de parámetros'' & \good\ ``124 millones de parámetros''\\[2pt]
+					¿Preguntas en M-eval? & ``no tengo información precisa'' & \good\ ``1000 preguntas médicas''\\[2pt]
+					¿Preguntas en GSM8K \texttt{test}? & \bad\ ``es un examen de inglés'' & \good\ ``No lo sé''\\
+					\bottomrule
+				\end{tabular}
+			\end{center}
+			\begin{block}{Lectura}
+				\footnotesize
+				\begin{itemize}
+					\item Sin contexto, a veces admite que no sabe y a veces \textbf{inventa}.
+					\item El dato de GSM8K no está en el índice: \textbf{abstenerse} es la respuesta correcta.
+				\end{itemize}
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vfill
+	{\scriptsize Experimento propio: \texttt{multilingual-e5-small} y \texttt{Qwen2.5-1.5B-Instruct}, $k=2$. Es una ilustración, no una evaluación.}
+\end{frame}
+
+\begin{frame}{Evaluar un RAG: ¿Qué Parte Falló?}
+	\begin{columns}[T]
+		\begin{column}{0.47\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\node[box, minimum width=1.9cm] (q) at (0,2.5) {pregunta};
+					\node[box, minimum width=1.9cm, fill=AccentGreen!20] (c) at (-2.1,0) {contexto\\ recuperado};
+					\node[box, minimum width=1.9cm, fill=UCMBlue!20] (a) at (2.1,0) {respuesta};
+					\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (q)--(c) node[midway, left, font=\scriptsize, align=right] {\textbf{relevancia}\\ del contexto};
+					\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (q)--(a) node[midway, right, font=\scriptsize, align=left] {\textbf{completitud}\\ ¿responde todo?};
+					\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (c)--(a) node[midway, below, font=\scriptsize, align=center] {\textbf{fidelidad}\\ ¿se apoya en el contexto?};
+				\end{tikzpicture}
+			\end{center}
+			\begin{block}{Métricas del recuperador}
+				\footnotesize
+				\vspace{-0.25cm}
+				\[
+				\text{Recall@}k=\frac{|\mathcal{R}\cap\text{top-}k|}{|\mathcal{R}|},
+				\quad
+				\text{MRR}=\frac{1}{|Q|}\sum_{x\in Q}\frac{1}{\mathrm{rank}_x}
+				\]
+				$\mathcal{R}$: fragmentos relevantes; $\mathrm{rank}_x$: posición del primero de ellos.
+			\end{block}
+		\end{column}
+		\begin{column}{0.51\textwidth}
+			\begin{alertblock}{Recuperar bien no basta}
+				\footnotesize
+				``¿Cuántas veces hay que reentrenar el modelo para ver si el resultado es estable?'' El fragmento de las 2 semillas quedó \textbf{primero}, y aun así el modelo de 1.5\,B respondió ``No lo sé''.
+
+				\smallskip
+				Con el modelo de 0.5\,B y la pregunta del GPT-2 más chico, el contexto decía 124 millones y la respuesta fue ``70 megabytes''.
+			\end{alertblock}
+			\begin{center}
+				\footnotesize
+				\begin{tabular}{@{}>{\raggedright}p{2.7cm}>{\raggedright\arraybackslash}p{3.8cm}@{}}
+					\toprule
+					Síntoma & Dónde mirar\\
+					\midrule
+					No está en el top-$k$ & codificador, híbrida, $k$\\
+					Está, pero se ignora & reordenar, reducir $k$, otro LLM\\
+					Inventa con contexto & \emph{prompt}, permitir abstención\\
+					Cita obsoleta & reindexar, filtrar por fecha\\
+					\bottomrule
+				\end{tabular}
+			\end{center}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+% =================================================================
+\section{¿Ajuste Fino o RAG?}
+
+\begin{frame}{Ajuste Fino vs.\ RAG}
+	\begin{center}
+		\footnotesize
+		\begin{tabular}{>{\raggedright}p{3.6cm}>{\raggedright}p{4.4cm}>{\raggedright\arraybackslash}p{4.4cm}}
+			\toprule
+			& \textbf{Ajuste fino} & \textbf{RAG}\\
+			\midrule
+			Sirve para cambiar & \textbf{comportamiento}: formato, tono & \textbf{conocimiento}: hechos\\
+			Datos que cambian seguido & \bad\ exige reentrenar & \good\ se reindexa\\
+			Alucinaciones & persisten si falta el dato & \good\ menos frecuentes, no nulas\\
+			Trazabilidad & \bad\ opaca & \good\ cita los fragmentos usados\\
+			Datos necesarios & pares etiquetados de calidad & documentos, sin etiquetar\\
+			Costo inicial & GPU y anotación & indexar\\
+			Costo por consulta & \good\ \emph{prompt} corto & más tokens y más latencia\\
+			Borrar datos, dar permisos & \bad\ muy difícil & \good\ se filtra en el índice\\
+			\bottomrule
+		\end{tabular}
+	\end{center}
+	\begin{alertblock}{Regla práctica}
+		\small
+		Si el error es ``\textbf{no sabe}'', recupere. Si el error es ``\textbf{no sabe cómo}'', ajuste. Si no está claro cuál es el error, primero mire 50 respuestas malas.
+	\end{alertblock}
+\end{frame}
+
+\begin{frame}{Un Mapa Para Decidir}
+	\begin{columns}[T]
+		\begin{column}{0.6\textwidth}
+			\begin{center}
+				\begin{tikzpicture}[x=1cm,y=1cm]
+					\fill[mitgray!20] (0,0) rectangle (3.7,2.6);
+					\fill[AccentGreen!18] (0,2.6) rectangle (3.7,5.2);
+					\fill[UCMBlue!18] (3.7,0) rectangle (7.4,2.6);
+					\fill[StanfordRed!14] (3.7,2.6) rectangle (7.4,5.2);
+					\draw[arr] (0,0)--(7.7,0); \draw[arr] (0,0)--(0,5.5);
+					\node[font=\scriptsize, UCMNavy, below] at (3.7,-0.05) {adaptación del comportamiento $\to$};
+					\node[font=\scriptsize, UCMNavy, rotate=90, above] at (-0.05,2.6) {conocimiento externo $\to$};
+					\node[align=center, font=\scriptsize] at (1.85,1.3) {\textbf{Prompting}\\[3pt] resumir un texto\\ dado en el \emph{prompt},\\ traducir, prototipos};
+					\node[align=center, font=\scriptsize] at (1.85,3.9) {\textbf{RAG}\\[3pt] preguntas sobre\\ reglamentos, soporte\\ con manuales vigentes};
+					\node[align=center, font=\scriptsize] at (5.55,1.3) {\textbf{Ajuste fino}\\[3pt] clasificar, extraer a un\\ formato fijo, imitar el\\ estilo de una institución};
+					\node[align=center, font=\scriptsize] at (5.55,3.9) {\textbf{Híbrido}\\[3pt] asistente clínico o legal:\\ fuentes al día $+$ formato\\ y lenguaje del dominio};
+				\end{tikzpicture}
+			\end{center}
+			\scriptsize Adaptado de Parthasarathy et al.\ (2024), fig.\ 1.5; ejemplos propios.
+		\end{column}
+		\begin{column}{0.38\textwidth}
+			\begin{block}{Orden sugerido}
+				\small
+				\begin{enumerate}
+					\item \emph{Prompt} claro y ejemplos.
+					\item ¿Faltan hechos? Agregar RAG.
+					\item ¿Falla la forma? Ajustar con LoRA.
+					\item Ambos, si la evaluación lo justifica.
+				\end{enumerate}
+				Cada paso cuesta más que el anterior.
+			\end{block}
+			\begin{block}{Medir siempre}
+				\small
+				Fije el conjunto de prueba \textbf{antes} de empezar y compare cada paso contra el anterior.
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Combinar: Ajustar el Modelo Para Usar el Contexto}
+	\begin{center}
+		\begin{tikzpicture}[x=1cm,y=1cm, scale=0.95, transform shape]
+			\node[smallbox, minimum width=1.8cm] (q) at (0,0) {pregunta};
+			\node[box, minimum width=2.2cm, fill=AccentGreen!20] (r) at (2.9,0) {\textbf{Recuperador}\\ ¿ajustado también?};
+			\node[cylinder, shape border rotate=90, aspect=0.25, draw=UCMNavy, fill=mitgray!25, font=\tiny, align=center, minimum height=0.8cm, minimum width=1.2cm] (d) at (2.9,1.45) {índice};
+			\node[smallbox, minimum width=2.2cm, fill=StanfordRed!10, draw=StanfordRed] (p) at (6.1,0) {\texttt{Instruction}: $x$\\ \texttt{Input}: $z_1,\ldots,z_k$};
+			\node[box, minimum width=2.2cm, minimum height=0.9cm, fill=UCMBlue!20] (m) at (9.3,0) {LLM $\theta_0$ \faLock\\ $+$ LoRA};
+			\node[smallbox] (y) at (12.0,0) {respuesta\\ con citas};
+			\node[smallbox, fill=UCMBlue!10] (t) at (9.3,1.45) {pares (pregunta $+$ contexto, respuesta)};
+			\draw[arr] (q)--(r); \draw[arr] (d)--(r); \draw[arr] (r)--(p); \draw[arr] (p)--(m); \draw[arr] (m)--(y);
+			\draw[arr, dashed] (t)--(m) node[midway, right, font=\tiny] {SFT};
+		\end{tikzpicture}
+	\end{center}
+	\begin{columns}[T]
+		\begin{column}{0.48\textwidth}
+			\begin{block}{La plantilla ya lo permite}
+				\footnotesize
+				El campo \texttt{\#\#\# Input:} de Alpaca es un lugar natural para el contexto. Se entrena con fragmentos relevantes, con \textbf{distractores} y con casos \textbf{sin respuesta}, para que aprenda a citar y a abstenerse.
+			\end{block}
+		\end{column}
+		\begin{column}{0.48\textwidth}
+			\begin{block}{Conexión con el caso 3.6}
+				\footnotesize
+				El caso ajusta con QLoRA un modelo de 7\,B para preguntas médicas. Una pregunta natural al analizar sus errores: ¿los que son por \textbf{falta de conocimiento} los resolvería un RAG sobre guías clínicas?
+			\end{block}
+		\end{column}
+	\end{columns}
+	\vspace{0.1cm}
+	\begin{alertblock}{Riesgos en producción}
+		\footnotesize
+		Un documento recuperado es entrada \textbf{no confiable}: puede traer instrucciones maliciosas (\emph{prompt injection}). Y un modelo ajustado con datos personales puede memorizarlos y repetirlos.
+	\end{alertblock}
+\end{frame}
+
+% =================================================================
+\section{Conclusiones}
+
+\begin{frame}{Resumen}
+	\begin{columns}[T]
+		\begin{column}{0.5\textwidth}
+			\begin{block}{Ajuste fino}
+				\small
+				\begin{itemize}
+					\item Misma pérdida del preentrenamiento, con pares instrucción--respuesta y una plantilla fija.
+					\item $-100$ excluye el relleno; el primer \texttt{<|endoftext|>} enseña a detenerse.
+					\item Un LLM juez permite evaluar texto abierto, pero hay que validarlo.
+					\item LoRA entrena $\mathbf{BA}$ de rango $r$ ($\approx2\%$ de GPT-2 medium con $r=16$); QLoRA cuantiza $\mathbf{W}_0$ a 4 bits.
+					\item PPO y DPO aprenden de preferencias $y_w\succ y_l$.
+				\end{itemize}
+			\end{block}
+		\end{column}
+		\begin{column}{0.47\textwidth}
+			\begin{block}{RAG}
+				\small
+				\begin{itemize}
+					\item Indexar, procesar la consulta, recuperar, aumentar, generar.
+					\item Recuperación densa (significado), dispersa (palabras) o híbrida.
+					\item Evaluar por separado relevancia, fidelidad y completitud.
+				\end{itemize}
+			\end{block}
+			\begin{block}{Decidir}
+				\small
+				\begin{itemize}
+					\item RAG para \textbf{conocimiento}, ajuste fino para \textbf{comportamiento}.
+					\item Empezar por lo barato y medir cada paso.
+				\end{itemize}
+			\end{block}
+		\end{column}
+	\end{columns}
+\end{frame}
+
+\begin{frame}{Ejercicios Teóricos Sugeridos}
+	\begin{enumerate}
+		\footnotesize
+		\item En \texttt{custom\_collate\_fn}, ¿qué ocurre al generar si \textbf{todos} los 50256 de \texttt{targets} se reemplazan por $-100$? ¿Y si no se reemplaza ninguno?
+		\item Modifique la función \emph{collate} para enmascarar también la instrucción. ¿Son comparables las pérdidas de ambas versiones? ¿Por qué?
+		\item Muestre que $\mathrm{rango}(\mathbf{BA})\le r$. ¿Qué pasa con los gradientes de $\mathbf{A}$ y $\mathbf{B}$ en el primer paso si $\mathbf{B}=\mathbf{0}$? ¿Y si ambas fueran cero?
+		\item ¿Para qué valor de $r$ LoRA deja de ahorrar parámetros en una capa de $1024\times4096$?
+		\item Muestre que si $\pi_\theta=\pi_{\text{ref}}$, entonces $\mathcal{L}_{\text{DPO}}=\log 2$ para cualquier par de preferencias.
+		\item Con vectores normalizados, demuestre que ordenar por coseno equivale a ordenar por distancia euclidiana.
+		\item Un RAG tiene Recall@5 $=0.7$ y responde bien el 90\% de las veces en que el fragmento correcto está presente. Acote su exactitud. ¿Qué componente mejoraría primero?
+		\item Para un asistente sobre el reglamento de la universidad, ¿usaría RAG, ajuste fino o ambos? Justifique con la tabla comparativa.
+	\end{enumerate}
+	\vfill
+	{\scriptsize Referencias: Raschka, \emph{Build a Large Language Model From Scratch}, cap.\ 7. Parthasarathy et al.\ (2024), arXiv:2408.13296. Hu et al.\ (2021), LoRA; Dettmers et al.\ (2023), QLoRA; Liu et al.\ (2024), DoRA; Schulman et al.\ (2017), PPO; Rafailov et al.\ (2023), DPO; Lewis et al.\ (2020), RAG.}
+\end{frame}
+
+\end{document}
