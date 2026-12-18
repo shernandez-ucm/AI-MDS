@@ -1,0 +1,918 @@
+% =================================================================
+% CAPÍTULO 2 — basado en clase_3_2.tex
+% =================================================================
+\chapter{CAPÍTULO 2. EMBEDDINGS VECTORIALES Y REDES NEURONALES RECURRENTES}
+\label{cap:rnn}
+
+Todas las representaciones de documento del capítulo anterior
+\textbf{agregan} palabras ---las suman o las promedian--- y, al hacerlo,
+\textbf{pierden el orden}. Para ellas, ``el perro mordió al hombre'' es lo mismo
+que ``el hombre mordió al perro'', y ``no es bueno, es excelente'' no se
+distingue de ``es bueno, no es excelente''. Este capítulo da el paso hacia los
+modelos de secuencias. Primero se presenta la capa de embedding como componente
+entrenable de una red; luego, los modelos autorregresivos y los modelos de
+lenguaje, con su métrica, la perplejidad; y finalmente las redes neuronales
+recurrentes (RNN), su entrenamiento por retropropagación a través del tiempo y
+las variantes con compuertas, LSTM y GRU. El contenido sigue los capítulos 9 y
+10 de \emph{Dive into Deep Learning}~\cite{zhang2023}.
+
+% -----------------------------------------------------------------
+\section{Embeddings vectoriales}
+
+\subsection{La capa de embedding}
+
+Multiplicar un vector one-hot $\mathbf{e}_i \in \{0,1\}^{|\V|}$ por una matriz
+$\mathbf{E} \in \R^{|\V|\times d}$ selecciona la fila $i$ de la matriz:
+\formula{\[
+  \mathbf{e}_i^\top \mathbf{E} = \mathbf{E}[i,:] \in \R^{d}.
+\]}
+Una capa lineal sin sesgo aplicada a un one-hot equivale, por lo tanto, a una
+\textbf{tabla de búsqueda} (Figura~\ref{fig:embedding}). En PyTorch,
+\texttt{nn.Embedding(vocab\_size, d)} recibe directamente los \textbf{índices}
+enteros de los tokens y devuelve las filas correspondientes, sin materializar el
+vector one-hot. La matriz $\mathbf{E}$ se entrena por retropropagación como
+cualquier otro peso, o se inicializa con vectores preentrenados. Como
+$d\ll|\V|$, la dimensión baja drásticamente: de las 95\,810 dimensiones de la
+bolsa de palabras de AG\_NEWS a un valor entre 32 y 300. Una oración de $T$
+tokens se convierte en una matriz $T\times d$, con \textbf{una fila por
+posición}, de modo que el orden se conserva.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.3,
+      cell/.style={draw=UCMNavy, minimum width=0.58cm, minimum height=0.42cm, inner sep=0pt, font=\tiny},
+      hl/.style={cell, fill=UCMBlue!45}
+    ]
+    \foreach \r in {0,...,6}{
+      \foreach \c in {0,...,3}{
+        \ifnum\r=3
+          \node[hl] at (\c*0.45, -\r*0.32) {};
+        \else
+          \node[cell, fill=white] at (\c*0.45, -\r*0.32) {};
+        \fi
+      }
+      \node[font=\scriptsize, anchor=east] at (-0.35, -\r*0.32) {\r};
+    }
+    \node[font=\small\bfseries, text=UCMNavy] at (0.68, 0.5) {$\mathbf{E}\in\R^{|\V|\times d}$};
+    \draw[decorate, decoration={brace, amplitude=4pt, mirror}] (-0.22,-2.2) -- (1.57,-2.2) node[midway, below=4pt, font=\scriptsize] {$d$};
+    \node[draw=UCMNavy, fill=AccentGreen!20, font=\small\ttfamily, rounded corners=2pt] (idx) at (-2.0, -0.96) {3};
+    \node[font=\scriptsize, above=1pt of idx] {índice};
+    \draw[-{Stealth}, thick, AccentGreen!70!black] (idx.east) -- (-0.6, -0.96);
+    \foreach \c in {0,...,3}{\node[hl] at (3.0+\c*0.45, -0.96) {};}
+    \draw[-{Stealth}, thick, UCMNavy] (1.8, -0.96) -- (2.7, -0.96);
+    \node[font=\scriptsize, above] at (3.68, -0.75) {$\mathbf{v}_{w_3} \in \R^d$};
+  \end{tikzpicture}
+  \caption{Una capa de embedding es una tabla de búsqueda: el índice del token selecciona una fila de $\mathbf{E}$.}
+  \label{fig:embedding}
+\end{figure}
+
+\subsection{Un clasificador con embeddings}
+
+El clasificador más simple con embeddings promedia los vectores de los tokens y
+aplica una capa lineal:
+\formula{\[
+  \hat{\mathbf{y}} = \mathrm{softmax}\Big(\mathbf{W}\,\frac{1}{T}\sum_{t=1}^{T}\mathbf{v}_{w_t} + \mathbf{b}\Big).
+\]}
+El promedio de embeddings es una ``bolsa de palabras densa'': sigue
+\textbf{ignorando el orden}. El Código~\ref{lst:embclf} muestra la
+implementación. Como un minilote necesita secuencias del mismo largo, la función
+\texttt{padify} rellena con el índice 0 hasta la secuencia más larga del lote;
+esos ceros \emph{sí} entran al promedio.
+
+\begin{lstlisting}[caption={Clasificador con embeddings y relleno.}, label={lst:embclf}]
+class EmbedClassifier(torch.nn.Module):
+    def __init__(self, vocab_size, embed_dim, num_class):
+        super().__init__()
+        self.embedding = torch.nn.Embedding(vocab_size, embed_dim)
+        self.fc = torch.nn.Linear(embed_dim, num_class)
+
+    def forward(self, x):          # x: (B, T)
+        x = self.embedding(x)      # (B, T, d)
+        x = torch.mean(x, dim=1)   # (B, d)
+        return self.fc(x)          # (B, 4)
+
+def padify(b):   # rellena con 0 hasta el maximo del lote
+    v = [encode(x[1]) for x in b]
+    l = max(map(len, v))
+    return (torch.LongTensor([t[0]-1 for t in b]),
+            torch.stack([F.pad(torch.tensor(t), (0, l-len(t)), value=0)
+                         for t in v]))
+\end{lstlisting}
+
+Con $d=32$ y 25\,000 ejemplos, la exactitud es de alrededor de 76\%, frente al
+86\% del clasificador BoW con 95\,810 entradas. Con más épocas se acerca al 90\%.
+
+\subsection{Secuencias de largo variable: \texttt{EmbeddingBag}}
+
+En lugar de rellenar, se pueden concatenar todas las secuencias del lote en un
+\textbf{único vector} y guardar los \textbf{desplazamientos} (\emph{offsets})
+donde comienza cada una (Figura~\ref{fig:offsets}). La capa
+\texttt{EmbeddingBag} combina la búsqueda y la agregación (\texttt{mean},
+\texttt{sum} o \texttt{max}) en una sola operación. Sin relleno no se
+desperdicia memoria ni cómputo, y el relleno no contamina el promedio. La
+exactitud es similar, cercana al 75\% en 25\,000 ejemplos.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.3,
+      c/.style={draw=UCMNavy, minimum width=0.65cm, minimum height=0.55cm, font=\scriptsize\ttfamily, inner sep=0pt},
+    ]
+    \foreach \v [count=\i from 0] in {12,7,40,3,9,5,61,8,2}{
+      \pgfmathsetmacro{\col}{\i<3 ? "UCMBlue!30" : (\i<5 ? "AccentGreen!25" : "orange!25")}
+      \node[c, fill=\col] at (\i*0.5, 0) {\v};
+    }
+    \node[font=\small, anchor=east] at (-0.35,0) {\texttt{text}};
+    \foreach \o/\x in {0/0, 3/1.5, 5/2.5}{
+      \draw[-{Stealth}, thick, StanfordRed] (\x, -0.75) -- (\x, -0.3);
+      \node[font=\small\ttfamily, StanfordRed] at (\x, -0.95) {\o};
+    }
+    \node[font=\small, anchor=east] at (-0.35,-0.95) {\texttt{offsets}};
+  \end{tikzpicture}
+  \caption{Tres secuencias concatenadas y sus desplazamientos de inicio.}
+  \label{fig:offsets}
+\end{figure}
+
+\begin{lstlisting}[caption={Clasificador con \texttt{EmbeddingBag}.}, label={lst:embbag}]
+self.embedding = torch.nn.EmbeddingBag(vocab_size, embed_dim)  # mode='mean'
+def forward(self, text, off):
+    return self.fc(self.embedding(text, off))
+
+def offsetify(b):
+    x = [torch.tensor(encode(t[1])) for t in b]
+    o = [0] + [len(t) for t in x]
+    o = torch.tensor(o[:-1]).cumsum(dim=0)
+    return (torch.LongTensor([t[0]-1 for t in b]),
+            torch.cat(x),  # texto concatenado
+            o)             # inicios
+\end{lstlisting}
+
+\subsection{Embeddings preentrenados}
+
+Los embeddings aprendidos solo para clasificar no tienen por qué reflejar
+\textbf{significado}. Es posible importar vectores entrenados con word2vec o
+GloVe sobre corpus enormes (Capítulo~\ref{cap:fundamentos}) e inicializar con
+ellos la capa de embedding, como muestra el Código~\ref{lst:pretrained}. Los
+vecinos de ``neural'' en los vectores de Google News, por ejemplo, son
+``neuronal'' (0.78), ``neurons'' (0.73), ``neural\_circuits'' (0.73) y
+``neuron'' (0.72).
+
+\begin{lstlisting}[caption={Inicializar la capa de embedding con word2vec.}, label={lst:pretrained}]
+import gensim.downloader as api
+w2v = api.load('word2vec-google-news-300')
+
+E = torch.zeros(vocab_size, 300)
+for i, w in enumerate(vocab.get_itos()):
+    if w in w2v: E[i] = torch.tensor(w2v[w])
+    else:        E[i] = torch.randn(300) * 0.1
+net.embedding.weight.data = E
+net.embedding.weight.requires_grad = False
+\end{lstlisting}
+
+Esta estrategia exige varias decisiones de diseño. \textbf{Congelar}
+$\mathbf{E}$ conviene cuando hay pocos datos etiquetados, porque conserva la
+semántica general; \textbf{ajustarla} conviene con muchos datos, porque se
+adapta al dominio, con el riesgo de olvidar lo aprendido. Las palabras fuera del
+vocabulario preentrenado se inicializan al azar o se representan con
+subpalabras (fastText). Además, el tokenizador debe ser \textbf{compatible} con
+el del modelo preentrenado (uso de minúsculas, frases unidas por \texttt{\_}).
+
+\begin{idea}[Límite]
+  Con embeddings estáticos y un promedio, la red sabe \emph{qué} palabras hay,
+  pero no \emph{en qué orden}. Se necesita un modelo de \textbf{secuencias}.
+\end{idea}
+
+% -----------------------------------------------------------------
+\section{Modelos de secuencias}
+
+\subsection{Datos secuenciales}
+
+Hasta aquí las entradas tenían \textbf{largo fijo}, como las filas de una tabla
+o las imágenes de $28\times28$ píxeles. El texto, el audio, el video y las
+series de tiempo son \textbf{secuencias} $\mathbf{x}_1,\ldots,\mathbf{x}_T$ de
+largo variable, con $\mathbf{x}_t\in\R^d$. Se supone que las secuencias
+completas son independientes e idénticamente distribuidas, pero los elementos
+\emph{dentro} de una secuencia son dependientes. La secuencia puede aparecer en
+la entrada, en la salida o en ambas (Tabla~\ref{tab:tipos-sec} y
+Figura~\ref{fig:tipos-sec}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Tipos de tareas con secuencias.}
+  \label{tab:tipos-sec}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Forma} & \textbf{Ejemplo} \\
+    \midrule
+    fijo $\to$ secuencia & descripción de imágenes \\
+    secuencia $\to$ fijo & sentimiento, tópico (AG\_NEWS) \\
+    secuencia $\to$ secuencia alineada & etiquetado POS, NER \\
+    secuencia $\to$ secuencia no alineada & traducción, diálogo \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.1,
+      b/.style={draw=UCMNavy, fill=UCMBlue!20, rounded corners=2pt, minimum size=0.45cm},
+      r/.style={draw=UCMNavy, fill=AccentGreen!25, rounded corners=2pt, minimum size=0.45cm},
+      o/.style={draw=UCMNavy, fill=orange!30, rounded corners=2pt, minimum size=0.45cm},
+      a/.style={-{Stealth[length=1.5mm]}, UCMNavy}
+    ]
+    \foreach \g/\lab in {0/{fijo $\to$ secuencia}, 4/{secuencia $\to$ fijo}, 8/{secuencia alineada}}{
+      \foreach \i in {1,2,3}{
+        \node[r] (h\g\i) at (\g+\i*0.9, 0) {};
+        \ifnum\i>1 \pgfmathtruncatemacro{\j}{\i-1}\draw[a] (h\g\j) -- (h\g\i); \fi
+      }
+      \node[font=\scriptsize\bfseries, text=UCMNavy] at (\g+1.8, -1.3) {\lab};
+    }
+    \node[b] at (0.9,-0.8) {}; \draw[a] (0.9,-0.57) -- (h01);
+    \foreach \i in {1,2,3}{\node[o] at (\i*0.9,0.8) {}; \draw[a] (h0\i) -- (\i*0.9,0.57);}
+    \foreach \i in {1,2,3}{\node[b] at (4+\i*0.9,-0.8) {}; \draw[a] (4+\i*0.9,-0.57) -- (h4\i);}
+    \node[o] at (6.7,0.8) {}; \draw[a] (h43) -- (6.7,0.57);
+    \foreach \i in {1,2,3}{\node[b] at (8+\i*0.9,-0.8) {}; \draw[a] (8+\i*0.9,-0.57) -- (h8\i);
+      \node[o] at (8+\i*0.9,0.8) {}; \draw[a] (h8\i) -- (8+\i*0.9,0.57);}
+    \node[b, label={[font=\scriptsize]right:entrada}] at (12.3,0.5) {};
+    \node[r, label={[font=\scriptsize]right:estado}] at (12.3,0) {};
+    \node[o, label={[font=\scriptsize]right:salida}] at (12.3,-0.5) {};
+  \end{tikzpicture}
+  \caption{Formas de entrada y salida en problemas con secuencias.}
+  \label{fig:tipos-sec}
+\end{figure}
+
+\subsection{Modelos autorregresivos}
+
+Por la regla de la cadena, cualquier distribución conjunta sobre una secuencia
+se factoriza como
+\formula{\[
+  P(x_1,\ldots,x_T) = P(x_1)\prod_{t=2}^{T} P(x_t \mid x_{t-1},\ldots,x_1).
+\]}
+El problema es que el número de entradas del condicional \textbf{crece con
+$t$}. Hay dos soluciones. La primera es usar una \textbf{ventana fija}: un
+modelo de Markov de orden $\tau$ condiciona solo en
+$x_{t-1},\ldots,x_{t-\tau}$; con $\tau=1$,
+$P(x_1,\ldots,x_T) = P(x_1)\prod_{t=2}^{T} P(x_t \mid x_{t-1})$. La segunda es
+un \textbf{modelo autorregresivo latente}, que mantiene un \textbf{resumen}
+$h_t$ del pasado y lo actualiza en cada paso (Figura~\ref{fig:latente}):
+\formula{\[
+  \hat{x}_t = P(x_t \mid h_t), \qquad h_t = g(h_{t-1}, x_{t-1}).
+\]}
+El estado $h_t$ nunca se observa: es \textbf{latente}. Esta es la idea central
+de las redes recurrentes.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      h/.style={circle, draw=UCMNavy, fill=AccentGreen!25, minimum size=0.8cm, font=\small},
+      xb/.style={rectangle, draw=UCMNavy, fill=UCMBlue!20, minimum size=0.65cm, font=\small},
+      a/.style={-{Stealth[length=1.8mm]}, UCMNavy, thick}
+    ]
+    \foreach \t [count=\i from 0] in {t-1,t,t+1}{
+      \node[h] (h\i) at (\i*2.2, 0) {$h_{\t}$};
+      \node[xb] (x\i) at (\i*2.2, -1.3) {$x_{\t}$};
+      \node[xb, fill=orange!30] (y\i) at (\i*2.2, 1.3) {$\hat{x}_{\t}$};
+      \draw[a] (h\i) -- (y\i);
+    }
+    \draw[a] (h0) -- (h1); \draw[a] (h1) -- (h2);
+    \draw[a] (x0) -- (h1); \draw[a] (x1) -- (h2);
+    \draw[a, dashed] (-1.4,0) -- (h0);
+  \end{tikzpicture}
+  \caption{Modelo autorregresivo latente: el estado $h_t$ resume el pasado.}
+  \label{fig:latente}
+\end{figure}
+
+\subsection{Predicción a $k$ pasos: los errores se acumulan}
+
+Un experimento de d2l ilustra un peligro de los modelos autorregresivos. Se
+generan $T=1000$ puntos $x_t = \sin(0.01\,t) + 0.2\,\varepsilon_t$, con
+$\varepsilon_t\sim\mathcal{N}(0,1)$, y se ajusta una regresión lineal que usa
+$\tau=4$ valores pasados, entrenada con los primeros 600 puntos. La predicción
+a \textbf{un paso}, que usa siempre valores observados, es excelente en toda la
+serie. Pero si desde $t=604$ se alimenta al modelo con sus \emph{propias}
+predicciones,
+\[
+  \begin{aligned}
+    \hat{x}_{605} & = f(x_{601}, x_{602}, x_{603}, x_{604}),                 \\
+    \hat{x}_{606} & = f(x_{602}, x_{603}, x_{604}, \hat{x}_{605}),           \\
+    \hat{x}_{609} & = f(\hat{x}_{605}, \hat{x}_{606}, \hat{x}_{607}, \hat{x}_{608}),
+  \end{aligned}
+\]
+la predicción decae a una constante en pocos pasos (Figura~\ref{fig:multipaso}).
+Las lecciones son tres: interpolar es más fácil que extrapolar; nunca se debe
+entrenar con datos del futuro; y el error en $k$ pasos se compone, del tipo
+$\epsilon_2 = \bar\epsilon + c\,\epsilon_1$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=10cm, height=5cm,
+        xmin=0, xmax=1000, ymin=-1.6, ymax=1.6,
+        xlabel={$t$}, tick label style={font=\scriptsize},
+        legend style={font=\scriptsize, at={(0.02,0.02)}, anchor=south west, draw=none, fill=white, fill opacity=0.8},
+        axis lines=left
+      ]
+      \pgfmathsetseed{7}
+      \addplot[mitgray, only marks, mark size=0.5pt, samples=250, domain=0:1000] {sin(deg(0.01*x)) + 0.2*rand};
+      \addlegendentry{datos}
+      \addplot[UCMNavy, thick, samples=200, domain=4:1000] {sin(deg(0.01*x))};
+      \addlegendentry{1 paso}
+      \addplot[StanfordRed, very thick, samples=60, domain=604:1000] {sin(deg(6.04))*exp(-(x-604)/25)};
+      \addlegendentry{multipaso}
+      \draw[dashed, AccentGreen] (axis cs:604,-1.6) -- (axis cs:604,1.6);
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Predicción a un paso frente a predicción multipaso. Esquema cualitativo adaptado de d2l~\cite{zhang2023}, §9.1.}
+  \label{fig:multipaso}
+\end{figure}
+
+\subsection{El texto como secuencia}
+
+El corpus de ejemplo de d2l es la novela \emph{The Time Machine}, de H.~G.~Wells,
+con poco más de 30\,000 palabras. Se eliminan todos los caracteres que no son
+letras y se pasa a minúsculas (\texttt{re.sub('[\^{}A-Za-z]+', ' ', text).lower()}),
+y luego se tokeniza a nivel de \textbf{carácter}. El vocabulario contiene
+\tok{<unk>}, el espacio y las 26 letras, de modo que $|\V|=28$, y el corpus
+completo es una sola lista de 173\,428 índices.
+
+A nivel de palabra, las frecuencias siguen la \textbf{ley de Zipf}: la
+frecuencia $n_i$ de la $i$-ésima palabra más común decae como una potencia de
+su rango,
+\formula{\[
+  n_i \propto \frac{1}{i^{\alpha}} \iff \log n_i = -\alpha \log i + c .
+\]}
+La ley también se cumple para bigramas y trigramas (Tabla~\ref{tab:zipf}). Su
+consecuencia es que la mayoría de los $n$-gramas son \textbf{raros} y que
+contarlos no basta para estimar sus probabilidades.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Unigramas y trigramas más frecuentes en \emph{The Time Machine}.}
+  \label{tab:zipf}
+  \begin{tabular}{@{}lr@{\hspace{20pt}}lr@{}}
+    \toprule
+    \multicolumn{2}{c}{Unigramas} & \multicolumn{2}{c}{Trigramas} \\
+    \midrule
+    the & 2261 & the time traveller & 59 \\
+    i & 1267 & the time machine & 30 \\
+    and & 1245 & the medical man & 24 \\
+    of & 1155 & it seemed to & 16 \\
+    a & 816 & it was a & 15 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Modelos de lenguaje}
+
+Un \textbf{modelo de lenguaje} estima la probabilidad de una secuencia,
+$P(x_1,\ldots,x_T)$, y genera texto muestreando
+$x_t\sim P(x_t\mid x_{t-1},\ldots,x_1)$. Por ejemplo,
+\[
+  \begin{aligned}
+  P(\text{deep, learning, is, fun}) = {}& P(\text{deep})\,P(\text{learning}\mid\text{deep})\\
+  & \times P(\text{is}\mid\text{deep, learning})\,P(\text{fun}\mid\text{deep, learning, is}).
+  \end{aligned}
+\]
+Los modelos de $n$-gramas truncan el condicional. Para una secuencia de cuatro
+palabras, el modelo de unigramas usa $P(x_1)P(x_2)P(x_3)P(x_4)$; el de bigramas,
+$P(x_1)P(x_2\mid x_1)P(x_3\mid x_2)P(x_4\mid x_3)$; y el de trigramas,
+$P(x_1)P(x_2\mid x_1)P(x_3\mid x_1,x_2)P(x_4\mid x_2,x_3)$. Las probabilidades
+se estiman por conteo, por ejemplo
+$\hat{P}(\text{learning}\mid\text{deep}) = n(\text{deep, learning})/n(\text{deep})$.
+
+Para evitar probabilidades nulas se aplica \textbf{suavizado de Laplace}. Si $n$
+es el total de palabras y $m$ el número de palabras distintas,
+\[
+  \hat{P}(x) = \frac{n(x) + \epsilon_1/m}{n + \epsilon_1},\qquad
+  \hat{P}(x'\mid x) = \frac{n(x,x') + \epsilon_2\hat{P}(x')}{n(x) + \epsilon_2}.
+\]
+Con $\epsilon_1 = 0$ no hay suavizado; con $\epsilon_1\to\infty$,
+$\hat{P}(x)\to 1/m$.
+
+Los modelos por conteo tienen tres limitaciones de fondo. Por la ley de Zipf,
+casi todos los $n$-gramas largos tienen conteo cero. Para un contexto de $n-1$
+tokens, el número de parámetros crece como $|\V|^n$. Y no hay noción de
+similitud: ``gato'' y ``felino'' son eventos independientes.
+
+\subsection{Perplejidad}\label{sec:perplejidad}
+
+Un buen modelo de lenguaje asigna \textbf{alta probabilidad} a los tokens que
+realmente ocurren. La entropía cruzada promedio sobre $n$ tokens,
+$\frac{1}{n}\sum_{t=1}^{n} -\log P(x_t \mid x_{t-1},\ldots,x_1)$, mide esa
+calidad, y su exponencial es la \textbf{perplejidad}:
+\formula{\[
+  \mathrm{PPL} = \exp\Big(-\frac{1}{n}\sum_{t=1}^{n}\log P(x_t \mid x_{t-1},\ldots,x_1)\Big).
+\]}
+La perplejidad se interpreta como el número efectivo de opciones entre las que
+el modelo ``duda'' en cada paso. Un modelo perfecto, que asigna probabilidad uno
+al token correcto, tiene perplejidad 1; un modelo uniforme sobre el vocabulario
+tiene perplejidad $|\V|$; y un modelo que asigna probabilidad cero a un token
+real tiene perplejidad infinita. Con caracteres, $|\V|=28$, de modo que un
+modelo útil debe tener una perplejidad muy inferior a 28. Cualitativamente, al
+continuar ``It is raining\ldots'', un buen modelo propone ``outside''; uno con
+algo de estructura, ``banana tree''; y uno pobre, ``piouw;kcj pwepoiut''.
+
+\subsection{Partición de una secuencia en minilotes}
+
+El corpus es una sola secuencia de $T$ índices. Para entrenar un modelo de
+lenguaje se cortan subsecuencias de largo $n$ (\texttt{num\_steps}); el
+\textbf{objetivo} es la misma ventana desplazada \textbf{un token}
+(Figura~\ref{fig:desplazamiento}). Un desplazamiento inicial aleatorio
+$d\in[0,n)$ en cada época varía los cortes, y un minilote reúne
+\texttt{batch\_size} subsecuencias. En d2l se toman ventanas de largo
+\texttt{num\_steps+1} y se separan con \texttt{X = array[:, :-1]} e
+\texttt{Y = array[:, 1:]}. Por ejemplo, para el fragmento ``machine'', la
+entrada \texttt{machin} tiene como objetivo \texttt{achine}: en cada paso se
+predice el siguiente carácter con softmax y entropía cruzada.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.3,
+      c/.style={draw=UCMNavy, minimum width=0.55cm, minimum height=0.55cm, font=\small\ttfamily, inner sep=0pt},
+    ]
+    \node[font=\small\bfseries, anchor=east] at (-0.3, 0) {entrada};
+    \node[font=\small\bfseries, anchor=east] at (-0.3, -0.6) {objetivo};
+    \foreach \ch [count=\i from 0] in {t,h,e, ,t,i,m,e}{
+      \node[c, fill=UCMBlue!20] at (\i*0.42, 0) {\ch};
+    }
+    \foreach \ch [count=\i from 0] in {h,e, ,t,i,m,e, }{
+      \node[c, fill=orange!30] at (\i*0.42, -0.6) {\ch};
+    }
+    \foreach \i in {0,...,7}{\draw[-{Stealth[length=1.2mm]}, mitgray] (\i*0.42, -0.21) -- (\i*0.42, -0.39);}
+  \end{tikzpicture}
+  \caption{El objetivo de un modelo de lenguaje es la entrada desplazada un token.}
+  \label{fig:desplazamiento}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{Redes neuronales recurrentes}
+
+\subsection{Del perceptrón multicapa a la RNN: el estado oculto}
+
+Una red recurrente aproxima todo el historial con un \textbf{estado oculto}:
+\[
+  P(x_t \mid x_{t-1},\ldots,x_1) \approx P(x_t \mid h_{t-1}),\qquad h_t = f(x_t, h_{t-1}).
+\]
+Un perceptrón multicapa procesa cada entrada de forma independiente, sin
+memoria: $\mathbf{H} = \phi(\mathbf{X}\W{xh} + \bvec{h})$ y
+$\mathbf{O} = \mathbf{H}\W{hq} + \bvec{q}$. La RNN añade un término que depende
+del estado anterior:
+\formula{\[
+  \mathbf{H}_t = \phi(\mathbf{X}_t\W{xh} + \mathbf{H}_{t-1}\W{hh} + \bvec{h}),\qquad
+  \mathbf{O}_t = \mathbf{H}_t\W{hq} + \bvec{q}.
+\]}
+Para un minilote de $n$ ejemplos, $\mathbf{X}_t\in\R^{n\times d}$,
+$\mathbf{H}_t\in\R^{n\times h}$ y $\mathbf{O}_t\in\R^{n\times q}$, con
+$\W{xh}\in\R^{d\times h}$, $\W{hh}\in\R^{h\times h}$, $\W{hq}\in\R^{h\times q}$,
+$\bvec{h}\in\R^{1\times h}$ y $\bvec{q}\in\R^{1\times q}$. La función $\phi$
+suele ser $\tanh$. Tres observaciones son importantes. Primero, se usan los
+\textbf{mismos parámetros} en todos los pasos, de modo que su número no crece
+con el largo de la secuencia. Segundo, el cálculo equivale a concatenar entrada
+y estado:
+$\mathbf{X}_t\W{xh} + \mathbf{H}_{t-1}\W{hh} = [\mathbf{X}_t, \mathbf{H}_{t-1}]
+\left[\begin{smallmatrix}\W{xh}\\ \W{hh}\end{smallmatrix}\right]$. Tercero, la
+red puede dibujarse ``desenrollada'' en el tiempo (Figura~\ref{fig:rnn}).
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      cell/.style={draw=UCMNavy, fill=AccentGreen!20, rounded corners=3pt, minimum width=1.4cm, minimum height=0.9cm, font=\small},
+      xb/.style={draw=UCMNavy, fill=UCMBlue!20, rounded corners=2pt, minimum width=1cm, minimum height=0.55cm, font=\scriptsize},
+      o/.style={draw=UCMNavy, fill=orange!30, rounded corners=2pt, minimum width=1cm, minimum height=0.55cm, font=\scriptsize},
+      a/.style={-{Stealth[length=2mm]}, UCMNavy, thick}
+    ]
+    \node[cell] (c) at (0,0) {$\phi$};
+    \node[xb] (cx) at (0,-1.4) {$\mathbf{X}_t$};
+    \node[o] (co) at (0,1.4) {$\mathbf{O}_t$};
+    \draw[a] (cx) -- (c); \draw[a] (c) -- (co);
+    \draw[a] (c.east) -- ++(0.35,0) -- ++(0,0.8) -- ++(-2.1,0) -- ++(0,-0.8) -- (c.west);
+    \node[font=\scriptsize, fill=white, inner sep=1pt] at (-0.75,0.8) {$\mathbf{H}_{t-1}$};
+    \node[font=\large] at (1.75,0) {$=$};
+    \foreach \t/\l [count=\i from 0] in {1/1,2/2,3/3,4/T}{
+      \node[cell] (u\i) at (3.6+\i*2.5, 0) {$\phi$};
+      \node[xb] (x\i) at (3.6+\i*2.5, -1.4) {$\mathbf{X}_{\l}$};
+      \node[o] (o\i) at (3.6+\i*2.5, 1.4) {$\mathbf{O}_{\l}$};
+      \draw[a] (x\i) -- (u\i); \draw[a] (u\i) -- (o\i);
+    }
+    \node[font=\scriptsize] (h0) at (2.5,0) {$\mathbf{H}_0$};
+    \draw[a] (h0) -- (u0);
+    \draw[a] (u0) -- node[above, font=\scriptsize] {$\mathbf{H}_1$} (u1);
+    \draw[a] (u1) -- node[above, font=\scriptsize] {$\mathbf{H}_2$} (u2);
+    \draw[a, dashed] (u2) -- node[above, font=\scriptsize] {$\cdots$} (u3);
+    \node[font=\scriptsize, text=StanfordRed] at (7.35,-2.2) {mismos $\W{xh}, \W{hh}, \W{hq}$ en cada paso};
+  \end{tikzpicture}}
+  \caption{RNN en forma compacta y desenrollada en el tiempo.}
+  \label{fig:rnn}
+\end{figure}
+
+La misma red sirve para tareas distintas. En un \textbf{modelo de lenguaje de
+caracteres}, $\mathbf{X}_t$ es el one-hot del carácter $t$ ($d=|\V|=28$),
+$\mathbf{O}_t$ son los logits del siguiente carácter ($q=|\V|$) y la pérdida es
+la entropía cruzada en cada paso. Para \textbf{clasificar una secuencia}, como
+en AG\_NEWS, se ignoran las salidas intermedias y se clasifica con
+$\mathbf{H}_T$ o con el promedio de los $\mathbf{H}_t$.
+
+\subsection{Una RNN desde cero}
+
+El Código~\ref{lst:rnnscratch} implementa la recurrencia con un bucle explícito
+en el tiempo. La configuración de d2l para \emph{The Time Machine} usa lotes de
+1024, \texttt{num\_steps}$=32$, 32 unidades ocultas, tasa de aprendizaje 1, 100
+épocas y recorte de gradiente con $\theta=1$.
+
+\begin{lstlisting}[caption={RNN implementada desde cero.}, label={lst:rnnscratch}]
+class RNNScratch(nn.Module):
+    def __init__(self, num_inputs, num_hiddens, sigma=0.01):
+        super().__init__()
+        self.W_xh = nn.Parameter(torch.randn(num_inputs, num_hiddens) * sigma)
+        self.W_hh = nn.Parameter(torch.randn(num_hiddens, num_hiddens) * sigma)
+        self.b_h = nn.Parameter(torch.zeros(num_hiddens))
+
+    def forward(self, inputs, state=None):
+        # inputs: (num_steps, batch, num_inputs)
+        if state is None:
+            state = torch.zeros((inputs.shape[1], self.W_hh.shape[0]))
+        outputs = []
+        for X in inputs:           # bucle en el tiempo
+            state = torch.tanh(X @ self.W_xh + state @ self.W_hh + self.b_h)
+            outputs.append(state)
+        return outputs, state
+\end{lstlisting}
+
+Para generar texto se ``calienta'' el estado con un prefijo y luego, en cada
+paso, se toma el carácter más probable, se realimenta como entrada y se repite.
+Antes de entrenar, el modelo produce \texttt{it hasoadd dd dd dd dd dd}; después
+del entrenamiento, \texttt{it has and the trave the t}.
+
+\subsection{Retropropagación a través del tiempo}
+
+Considérese un modelo simplificado con $h_t = f(x_t, h_{t-1}, w_h)$,
+$o_t = g(h_t, w_o)$ y pérdida $L = \frac{1}{T}\sum_t l(y_t, o_t)$. Su gradiente
+respecto de $w_h$ es
+\[
+  \frac{\partial L}{\partial w_h} = \frac{1}{T}\sum_{t=1}^{T}\frac{\partial l(y_t,o_t)}{\partial o_t}\,\frac{\partial g(h_t,w_o)}{\partial h_t}\,\frac{\partial h_t}{\partial w_h}.
+\]
+El término difícil es el último, que es recursivo porque $h_{t-1}$ también
+depende de $w_h$:
+\[
+  \frac{\partial h_t}{\partial w_h} = \frac{\partial f(x_t,h_{t-1},w_h)}{\partial w_h} + \frac{\partial f(x_t,h_{t-1},w_h)}{\partial h_{t-1}}\,\frac{\partial h_{t-1}}{\partial w_h}.
+\]
+Desenrollando la recursión, con $f_j$ abreviando $f(x_j,h_{j-1},w_h)$:
+\formula{\[
+  \frac{\partial h_t}{\partial w_h} = \frac{\partial f_t}{\partial w_h} + \sum_{i=1}^{t-1}\Bigg(\prod_{j=i+1}^{t}\frac{\partial f_j}{\partial h_{j-1}}\Bigg)\frac{\partial f_i}{\partial w_h}.
+\]}
+Este procedimiento se llama \textbf{retropropagación a través del tiempo}
+(BPTT). El aporte del paso $i$ al gradiente en $t$ pasa por un
+\textbf{producto de $t-i$ jacobianos}. Con secuencias de cientos o miles de
+pasos, si los factores son menores que uno el gradiente \textbf{se desvanece},
+y si son mayores que uno \textbf{explota}~\cite{bengio1994,pascanu2013}.
+
+El caso lineal lo hace explícito. Con
+$\mathbf{h}_t = \W{hx}\mathbf{x}_t + \W{hh}\mathbf{h}_{t-1}$,
+\[
+  \frac{\partial L}{\partial \mathbf{h}_t} = \sum_{i=t}^{T}\left(\W{hh}^\top\right)^{T-i}\W{qh}^\top\frac{\partial L}{\partial \mathbf{o}_{T+t-i}},
+\]
+de modo que aparecen potencias de $\W{hh}^\top$: los valores propios con
+$|\lambda|<1$ se anulan y los de $|\lambda|>1$ divergen.
+
+\subsection{Truncamiento y recorte de gradientes}
+
+Existen tres estrategias para calcular el gradiente de BPTT
+(Figura~\ref{fig:bptt}). El cálculo \textbf{completo} suma todos los términos;
+es lento e inestable y casi nunca se usa. El cálculo \textbf{truncado} corta la
+suma tras $\tau$ pasos ---en la práctica, mediante \texttt{num\_steps} y
+\texttt{detach()} del estado---; es aproximado pero estable, y actúa como un
+regularizador que favorece las dependencias cortas. El cálculo
+\textbf{aleatorio} reemplaza el término recursivo por una variable $\xi_t$ con
+$P(\xi_t=0)=1-\pi_t$ y $P(\xi_t=\pi_t^{-1})=\pi_t$, de modo que
+$\mathbb{E}[\xi_t]=1$; en la práctica no supera al truncado.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.4, s/.style={draw=UCMNavy, minimum height=0.4cm, inner sep=0pt}]
+    \node[font=\scriptsize, anchor=east] at (-0.1,0.9) {aleatorio};
+    \node[font=\scriptsize, anchor=east] at (-0.1,0.45) {truncado};
+    \node[font=\scriptsize, anchor=east] at (-0.1,0) {completo};
+    \foreach \a/\b in {0/0.6,0.6/2.1,2.1/2.5,2.5/4.4,4.4/5.2}{\node[s, fill=UCMBlue!30, minimum width=(\b-\a)*1.4cm, anchor=west] at (\a,0.9) {};}
+    \foreach \a in {0,1.3,2.6,3.9}{\node[s, fill=AccentGreen!30, minimum width=1.3*1.4cm, anchor=west] at (\a,0.45) {};}
+    \node[s, fill=StanfordRed!25, minimum width=5.2*1.4cm, anchor=west] at (0,0) {};
+  \end{tikzpicture}
+  \caption{Particiones de la secuencia en BPTT aleatorio, truncado y completo.}
+  \label{fig:bptt}
+\end{figure}
+
+Contra la \textbf{explosión} del gradiente se usa el \textbf{recorte}: el vector
+$\mathbf{g}$ que concatena los gradientes de todos los parámetros se proyecta a
+una bola de radio $\theta$,
+\formula{\[
+  \mathbf{g} \leftarrow \min\Big(1, \frac{\theta}{\|\mathbf{g}\|}\Big)\,\mathbf{g}.
+\]}
+El recorte conserva la dirección y acota la magnitud. En PyTorch se aplica con la llamada
+\begin{center}\texttt{torch.nn.utils.clip\_grad\_norm\_(net.parameters(), 1)}.\end{center}
+
+\begin{alerta}[El recorte no basta]
+  El recorte \textbf{no} resuelve el \textbf{desvanecimiento}: una RNN simple
+  olvida lo que vio hace muchos pasos. La solución son las \textbf{compuertas}
+  de LSTM y GRU.
+\end{alerta}
+
+% -----------------------------------------------------------------
+\section{Redes recurrentes con compuertas}
+
+\subsection{Long Short-Term Memory}
+
+La LSTM~\cite{hochreiter1997} mantiene dos estados: la \textbf{celda de
+memoria} $\mathbf{C}_t$ y el estado oculto $\mathbf{H}_t$
+(Figura~\ref{fig:lstm}). Tres compuertas con activación sigmoide, cuyos valores
+están en $[0,1]$, actúan como máscaras:
+\formula{\[
+  \begin{aligned}
+    \mathbf{F}_t       & = \sigma(\mathbf{X}_t\W{xf} + \mathbf{H}_{t-1}\W{hf} + \bvec{f}) & & \text{(olvido)} \\
+    \mathbf{I}_t       & = \sigma(\mathbf{X}_t\W{xi} + \mathbf{H}_{t-1}\W{hi} + \bvec{i}) & & \text{(entrada)} \\
+    \mathbf{O}_t       & = \sigma(\mathbf{X}_t\W{xo} + \mathbf{H}_{t-1}\W{ho} + \bvec{o}) & & \text{(salida)} \\
+    \tilde{\mathbf{C}}_t & = \tanh(\mathbf{X}_t\W{xc} + \mathbf{H}_{t-1}\W{hc} + \bvec{c}) & & \text{(candidata)} \\
+    \mathbf{C}_t       & = \mathbf{F}_t\odot\mathbf{C}_{t-1} + \mathbf{I}_t\odot\tilde{\mathbf{C}}_t & & \\
+    \mathbf{H}_t       & = \mathbf{O}_t\odot\tanh(\mathbf{C}_t) & &
+  \end{aligned}
+\]}
+La clave está en que la actualización de $\mathbf{C}_t$ es \textbf{aditiva}: si
+$\mathbf{F}_t\approx 1$, el gradiente fluye a través de la celda sin atenuarse.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.25,
+      g/.style={draw=UCMNavy, fill=UCMBlue!25, rounded corners=2pt, minimum width=0.75cm, minimum height=0.6cm, font=\scriptsize},
+      op/.style={circle, draw=UCMNavy, fill=white, minimum size=0.5cm, inner sep=0pt, font=\scriptsize},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick}
+    ]
+    \draw[rounded corners=6pt, fill=AccentGreen!8, draw=AccentGreen!60!black] (-0.3,-0.3) rectangle (5.3,3.0);
+    \node[font=\small] (cin) at (-0.9,2.5) {$\mathbf{C}_{t-1}$};
+    \node[op] (m1) at (1.0,2.5) {$\times$};
+    \node[op] (p1) at (2.6,2.5) {$+$};
+    \node[font=\small] (cout) at (6.0,2.5) {$\mathbf{C}_t$};
+    \draw[a, line width=1.4pt] (cin) -- (m1); \draw[a, line width=1.4pt] (m1) -- (p1); \draw[a, line width=1.4pt] (p1) -- (cout);
+    \node[g] (f) at (1.0,0.5) {$\sigma$};
+    \node[g] (i) at (2.0,0.5) {$\sigma$};
+    \node[g] (cc) at (2.9,0.5) {$\tanh$};
+    \node[g] (o) at (3.9,0.5) {$\sigma$};
+    \node[font=\scriptsize, below=0pt of f] {$\mathbf{F}_t$};
+    \node[font=\scriptsize, below=0pt of i] {$\mathbf{I}_t$};
+    \node[font=\scriptsize, below=0pt of cc] {$\tilde{\mathbf{C}}_t$};
+    \node[font=\scriptsize, below=0pt of o] {$\mathbf{O}_t$};
+    \node[op] (m2) at (2.6,1.5) {$\times$};
+    \draw[a] (f) -- (m1);
+    \draw[a] (i) |- (m2); \draw[a] (cc) |- (m2);
+    \draw[a] (m2) -- (p1);
+    \node[g, fill=white] (th) at (4.6,1.9) {$\tanh$};
+    \node[op] (m3) at (4.6,1.0) {$\times$};
+    \draw[a] (4.6,2.5) -- (th); \draw[a] (th) -- (m3); \draw[a] (o) -- (m3);
+    \node[font=\small] (hout) at (6.0,1.0) {$\mathbf{H}_t$};
+    \draw[a] (m3) -- (hout);
+    \node[font=\small] (hin) at (-0.9,-0.1) {$\mathbf{H}_{t-1}$};
+    \node[font=\small] (xin) at (0.3,-0.9) {$\mathbf{X}_t$};
+    \draw[UCMNavy, thick] (hin) -- (0.3,-0.1);
+    \draw[UCMNavy, thick] (xin) -- (0.3,-0.1) -- (3.9,-0.1);
+    \foreach \n in {f,i,cc,o}{\draw[a] (\n |- 0,-0.1) -- (\n.south);}
+  \end{tikzpicture}
+  \caption{Celda LSTM. La línea superior es la memoria $\mathbf{C}_t$, que se actualiza de forma aditiva.}
+  \label{fig:lstm}
+\end{figure}
+
+Una intuición útil~\cite{olah2015} es ver las componentes de $\mathbf{C}_t$ como
+\emph{banderas} que se encienden y apagan. Al leer ``\emph{Alice}'' se enciende
+la bandera ``sujeto femenino''; al leer ``\emph{and Tom}'', ``sujeto plural'';
+al leer ``\emph{not}'', se invierte la polaridad de lo que sigue. La compuerta
+de \textbf{olvido} decide qué banderas mantener; la de \textbf{entrada}, qué
+escribir; y la de \textbf{salida}, qué mostrar en $\mathbf{H}_t$.
+
+\subsection{Gated Recurrent Unit}
+
+La GRU~\cite{cho2014} es una versión simplificada con un solo estado y dos
+compuertas:
+\formula{\[
+  \begin{aligned}
+    \mathbf{R}_t & = \sigma(\mathbf{X}_t\W{xr} + \mathbf{H}_{t-1}\W{hr} + \bvec{r}), \\
+    \mathbf{Z}_t & = \sigma(\mathbf{X}_t\W{xz} + \mathbf{H}_{t-1}\W{hz} + \bvec{z}), \\
+    \tilde{\mathbf{H}}_t & = \tanh(\mathbf{X}_t\W{xh} + (\mathbf{R}_t\odot\mathbf{H}_{t-1})\W{hh} + \bvec{h}), \\
+    \mathbf{H}_t & = \mathbf{Z}_t\odot\mathbf{H}_{t-1} + (1-\mathbf{Z}_t)\odot\tilde{\mathbf{H}}_t .
+  \end{aligned}
+\]}
+La compuerta de \textbf{reinicio} $\mathbf{R}_t$ decide cuánto pasado usar al
+calcular el candidato, y la de \textbf{actualización} $\mathbf{Z}_t$, cuánto del
+estado anterior copiar. La GRU tiene menos parámetros que la LSTM y un
+desempeño similar.
+
+\subsection{Redes bidireccionales y multicapa}
+
+Una RNN \textbf{bidireccional}~\cite{schuster1997} combina dos redes: una lee la
+secuencia de izquierda a derecha y otra al revés, y sus estados se concatenan,
+$[\overrightarrow{\mathbf{H}}_t;\overleftarrow{\mathbf{H}}_t]$
+(Figura~\ref{fig:birnn}). Es útil cuando toda la secuencia está disponible, como
+en clasificación o etiquetado, pero \textbf{no} sirve para generar texto,
+porque el futuro aún no existe. En PyTorch se activa con
+\texttt{bidirectional=True}, y la salida pasa a tener tamaño $2h$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.3,
+      f/.style={draw=UCMNavy, fill=AccentGreen!25, rounded corners=2pt, minimum size=0.6cm},
+      b/.style={draw=UCMNavy, fill=orange!30, rounded corners=2pt, minimum size=0.6cm},
+      xb/.style={draw=UCMNavy, fill=UCMBlue!20, rounded corners=2pt, minimum size=0.55cm, font=\scriptsize},
+      a/.style={-{Stealth[length=1.5mm]}, UCMNavy}
+    ]
+    \foreach \i in {1,2,3,4}{
+      \node[xb] (x\i) at (\i*1.4,-1.1) {$\mathbf{X}_{\i}$};
+      \node[f] (f\i) at (\i*1.4,0) {};
+      \node[b] (b\i) at (\i*1.4,0.8) {};
+      \node[font=\scriptsize] (y\i) at (\i*1.4,1.7) {$[\overrightarrow{\mathbf{H}}_{\i};\overleftarrow{\mathbf{H}}_{\i}]$};
+      \draw[a] (x\i) -- (f\i);
+      \draw[a] (x\i.north east) to[bend right=25] (b\i.south east);
+      \draw[a] (f\i) to[bend left=30] (y\i.south west);
+      \draw[a] (b\i) -- (y\i);
+    }
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a, thick, AccentGreen!60!black] (f\i) -- (f\j); \draw[a, thick, orange!80!black] (b\j) -- (b\i);}
+    \node[font=\small, anchor=east] at (0.8,0) {$\rightarrow$};
+    \node[font=\small, anchor=east] at (0.8,0.8) {$\leftarrow$};
+  \end{tikzpicture}
+  \caption{RNN bidireccional: dos recurrencias en sentidos opuestos cuyos estados se concatenan.}
+  \label{fig:birnn}
+\end{figure}
+
+En una RNN \textbf{multicapa} (apilada), la secuencia de salidas de una capa es
+la entrada de la siguiente:
+\[
+  \mathbf{H}_t^{(\ell)} = \phi\big(\mathbf{H}_t^{(\ell-1)}\W{xh}^{(\ell)} + \mathbf{H}_{t-1}^{(\ell)}\W{hh}^{(\ell)} + \bvec{h}^{(\ell)}\big),
+\]
+con $\mathbf{H}_t^{(0)} = \mathbf{X}_t$. Como en las redes convolucionales, las
+capas altas capturan patrones de mayor nivel. Con \texttt{num\_layers=L}, el
+estado final \texttt{h} tiene forma $(L\cdot\text{direcciones}, B, h)$. Una LSTM
+de dos capas y bidireccional se declara como
+\texttt{nn.LSTM(embed\_dim, hidden\_dim, num\_layers=2, bidirectional=True,
+batch\_first=True)}.
+
+% -----------------------------------------------------------------
+\section{Clasificación de noticias con redes recurrentes}
+
+\subsection{Clasificadores RNN y LSTM}
+
+El Código~\ref{lst:rnnclf} define dos clasificadores para AG\_NEWS. La RNN
+simple clasifica con el promedio de los estados en todos los pasos; la LSTM,
+con el último estado de la última capa. Conviene recordar qué devuelven
+\texttt{nn.RNN} y \texttt{nn.LSTM}: \texttt{x} contiene los estados de
+\textbf{todos} los pasos, con forma $(B,T,h)$; \texttt{h} contiene el estado
+\textbf{final} de cada capa, con forma $(L,B,h)$; y la LSTM devuelve además la
+celda \texttt{c}. La configuración usada es $d=64$, $h=32$, lotes de 16, Adam
+con $\eta=10^{-3}$ y una época.
+
+\begin{lstlisting}[caption={Clasificadores RNN y LSTM para AG\_NEWS.}, label={lst:rnnclf}]
+class RNNClassifier(nn.Module):
+    def __init__(self, vocab_size, embed_dim, hidden_dim, num_class):
+        super().__init__()
+        self.embedding = nn.Embedding(vocab_size, embed_dim)
+        self.rnn = nn.RNN(embed_dim, hidden_dim, batch_first=True)
+        self.fc = nn.Linear(hidden_dim, num_class)
+
+    def forward(self, x):         # (B, T)
+        x = self.embedding(x)     # (B, T, d)
+        x, h = self.rnn(x)        # x: (B, T, h)
+        return self.fc(x.mean(dim=1))
+
+class LSTMClassifier(nn.Module):
+    # ... igual, pero:
+    #   self.rnn = nn.LSTM(embed_dim, hidden_dim, batch_first=True)
+    def forward(self, x):
+        x = self.embedding(x)
+        x, (h, c) = self.rnn(x)
+        return self.fc(h[-1])    # ultimo estado
+\end{lstlisting}
+
+\subsection{Secuencias empaquetadas}
+
+Con relleno, la RNN ejecuta pasos sobre ceros que no aportan información, y el
+último estado \texttt{h[-1]} corresponde al relleno, no al último token real. La
+solución es \textbf{empaquetar} las secuencias (Figura~\ref{fig:packed}): se
+reordenan los elementos por paso de tiempo y se registra cuántas secuencias
+siguen activas en cada paso. En el ejemplo, con largos $[5,3,1]$, el primer paso
+procesa un minilote de 3, los pasos 2 y 3 uno de 2, y los pasos 4 y 5 uno de 1.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.4,
+      c/.style={draw=UCMNavy, minimum width=0.6cm, minimum height=0.55cm, font=\scriptsize\ttfamily, inner sep=0pt},
+      p/.style={c, fill=mitgray!25, text=mitgray}
+    ]
+    \foreach \r/\vals/\n in {0/{1,2,3,4,5}/5, 1/{6,7,8,0,0}/3, 2/{9,0,0,0,0}/1}{
+      \foreach \v [count=\c from 0] in \vals{
+        \ifnum\c<\n \node[c, fill=UCMBlue!25] at (\c*0.45, -\r*0.42) {\v};
+        \else \node[p] at (\c*0.45, -\r*0.42) {\v}; \fi
+      }
+    }
+    \node[font=\scriptsize, anchor=west] at (2.4,-0.42) {largos \texttt{[5,3,1]}};
+    \draw[-{Stealth}, thick, UCMNavy] (1,-1.15) -- (1,-1.55);
+    \foreach \v/\g [count=\c from 0] in {1/0,6/0,9/0,2/1,7/1,3/2,8/2,4/3,5/4}{
+      \pgfmathsetmacro{\col}{mod(\g,2)==0 ? "AccentGreen!25" : "orange!30"}
+      \node[c, fill=\col] at (-0.8+\c*0.45, -1.85) {\v};
+    }
+    \node[font=\scriptsize] at (1,-2.35) {\texttt{batch\_sizes = [3, 2, 2, 1, 1]}};
+  \end{tikzpicture}
+  \caption{Un lote rellenado y su versión empaquetada.}
+  \label{fig:packed}
+\end{figure}
+
+\begin{lstlisting}[caption={LSTM con secuencias empaquetadas.}, label={lst:packed}]
+def forward(self, x, lengths):
+    x = self.embedding(x)
+    px = nn.utils.rnn.pack_padded_sequence(
+             x, lengths, batch_first=True, enforce_sorted=False)
+    px, (h, c) = self.rnn(px)
+    # opcional, si se usan las salidas:
+    x, _ = nn.utils.rnn.pad_packed_sequence(px, batch_first=True)
+    return self.fc(h[-1])
+\end{lstlisting}
+
+En el Código~\ref{lst:packed}, la función \emph{collate} devuelve también los
+largos de las secuencias, que deben estar en la \textbf{CPU}. Con el
+empaquetado, \texttt{h[-1]} es el estado tras el último token \emph{real} de
+cada secuencia.
+
+\subsection{Resultados}
+
+La Figura~\ref{fig:rnn-resultados} muestra la exactitud de entrenamiento
+acumulada durante una época. La LSTM con relleno tarda en arrancar: durante los
+primeros 10\,000 ejemplos se queda cerca del 26\%, el nivel del azar con cuatro
+clases, porque \texttt{h[-1]} ve sobre todo ceros de relleno. Empaquetar corrige
+el problema: la misma red llega al 81.4\%, frente al 77.3\% con relleno. La RNN
+simple con promedio de salidas alcanza cerca del 80.6\%. Todas quedan por debajo
+del clasificador BoW lineal (86\%) tras una época: las RNN son \textbf{lentas de
+entrenar} y necesitan más épocas, GPU y una tasa de aprendizaje pequeña.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=10cm, height=6cm,
+        xlabel={ejemplos vistos (miles)}, ylabel={exactitud acumulada},
+        xmin=0, xmax=120, ymin=0.2, ymax=0.85,
+        tick label style={font=\small},
+        legend style={font=\small, at={(0.97,0.03)}, anchor=south east},
+        grid=major, grid style={mitgray!30}
+      ]
+      \addplot[UCMNavy, thick, mark=none] coordinates {(3.2,0.309) (6.4,0.389) (9.6,0.459) (12.8,0.512) (16,0.551) (19.2,0.579) (25.6,0.630) (32,0.665) (38.4,0.693) (48,0.722) (57.6,0.744) (67.2,0.762) (76.8,0.775) (86.4,0.786) (96,0.795) (108.8,0.806)};
+      \addlegendentry{RNN (media de salidas)}
+      \addplot[StanfordRed, thick, mark=none] coordinates {(3.2,0.259) (6.4,0.259) (9.6,0.262) (12.8,0.278) (16,0.313) (19.2,0.353) (25.6,0.439) (32,0.505) (38.4,0.556) (48,0.612) (57.6,0.652) (67.2,0.683) (76.8,0.707) (86.4,0.727) (96,0.743) (108.8,0.760) (118.4,0.771)};
+      \addlegendentry{LSTM (relleno)}
+      \addplot[AccentGreen!80!black, thick, mark=none] coordinates {(3.2,0.286) (6.4,0.334) (9.6,0.388) (12.8,0.441) (16,0.483) (19.2,0.524) (25.6,0.586) (32,0.633) (38.4,0.669) (48,0.705) (57.6,0.732) (67.2,0.752) (76.8,0.768) (86.4,0.782) (96,0.793) (108.8,0.805) (118.4,0.813)};
+      \addlegendentry{LSTM empaquetada}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Exactitud de entrenamiento acumulada en AG\_NEWS durante una época (salidas del cuaderno del laboratorio).}
+  \label{fig:rnn-resultados}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{Síntesis, laboratorio y ejercicios}
+
+\subsection{Síntesis}
+
+Una capa de embedding es una tabla de búsqueda entrenable, equivalente a
+multiplicar un one-hot por una matriz; puede inicializarse con word2vec o GloVe
+y luego congelarse o ajustarse. Promediar embeddings, como hace
+\texttt{EmbeddingBag}, es rápido pero \textbf{ignora el orden}. Un modelo de
+lenguaje factoriza $P(x_1,\ldots,x_T)$ de forma autorregresiva; los modelos de
+$n$-gramas sufren de dispersión por la ley de Zipf, y la calidad se mide con la
+\textbf{perplejidad}. Una RNN resume el pasado en un estado oculto
+$\mathbf{H}_t$ con parámetros compartidos en el tiempo y se entrena con BPTT.
+Los productos de jacobianos hacen que los gradientes \textbf{exploten}, lo que
+se controla con recorte, o \textbf{se desvanezcan}, lo que se resuelve con
+compuertas (LSTM y GRU). En la práctica conviene empaquetar las secuencias y
+considerar variantes bidireccionales y multicapa.
+
+\subsection{Laboratorio}
+
+En el laboratorio se entrenan una RNN, una LSTM y una LSTM empaquetada en
+AG\_NEWS. Se sugiere probar \texttt{bidirectional=True},
+\texttt{num\_layers=2} y una GRU; inicializar el embedding con vectores
+preentrenados; y comparar los resultados con el clasificador BoW del
+Capítulo~\ref{cap:fundamentos}.
+
+\subsection{Ejercicios}
+
+\begin{enumerate}
+  \item Muestre que una capa \texttt{Linear} sin sesgo aplicada a un vector
+        one-hot es equivalente a \texttt{nn.Embedding}. ¿Cuál es más eficiente
+        y por qué?
+  \item Calcule la perplejidad de un modelo que asigna probabilidad $1/2$ a
+        cada token correcto. Generalice a probabilidad $p$ constante.
+  \item Cuente los parámetros de una RNN simple, una GRU y una LSTM con entrada
+        de dimensión $d$ y estado de dimensión $h$. ¿En qué factor difieren?
+  \item En el caso lineal de BPTT, suponga que $\W{hh}$ es diagonalizable con
+        valores propios $\lambda_i$. Describa el comportamiento de
+        $(\W{hh}^\top)^{k}$ cuando $k\to\infty$.
+  \item Explique por qué la actualización aditiva de la celda de la LSTM
+        mitiga el desvanecimiento del gradiente. ¿Qué ocurre si
+        $\mathbf{F}_t\approx 0$ en todos los pasos?
+  \item ¿Por qué una RNN bidireccional no puede usarse como modelo de lenguaje
+        para generar texto?
+\end{enumerate}

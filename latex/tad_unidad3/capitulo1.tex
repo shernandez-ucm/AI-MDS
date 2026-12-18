@@ -1,0 +1,1057 @@
+% =================================================================
+% CAPÍTULO 1 — basado en clase_3_1.tex
+% =================================================================
+\chapter{CAPÍTULO 1. FUNDAMENTOS DEL PROCESAMIENTO DE LENGUAJE NATURAL}
+\label{cap:fundamentos}
+
+Este capítulo presenta el problema central del procesamiento de lenguaje
+natural: convertir texto, una secuencia de símbolos discretos y ambiguos, en
+tensores que una red neuronal pueda procesar. Se revisa primero qué es el campo
+y cómo evolucionaron sus métodos; luego, el ciclo de vida de los datos de texto,
+que determina en gran medida la calidad de cualquier modelo. A continuación se
+estudian las representaciones por conteo (one-hot, bolsa de palabras,
+$n$-gramas y TF-IDF) y las representaciones distribuidas o \emph{embeddings}
+(word2vec, GloVe, fastText y BPE). El capítulo cierra con la transición hacia
+las representaciones contextuales, que se desarrollan en el
+Capítulo~\ref{cap:preentrenamiento}. La exposición sigue de cerca el capítulo
+15 de \emph{Dive into Deep Learning}~\cite{zhang2023} y los capítulos 2 y 6 de
+Jurafsky y Martin~\cite{jurafsky}.
+
+% -----------------------------------------------------------------
+\section{¿Qué es el procesamiento de lenguaje natural?}
+
+El \textbf{procesamiento de lenguaje natural} (NLP, por sus siglas en inglés)
+estudia la interacción entre computadores y personas mediante lenguajes
+naturales: español, inglés, mapudungun y cualquier otra lengua humana. Las
+personas generan enormes volúmenes de texto ---noticias, redes sociales, fichas
+clínicas, contratos, código fuente--- y el objetivo del campo es
+\textbf{comprender} y \textbf{generar} ese texto de forma útil. En la práctica,
+el primer paso de cualquier sistema moderno es el mismo: transformar el texto en
+tensores numéricos.
+
+\subsection{Por qué el lenguaje es difícil}
+
+El lenguaje presenta varias propiedades que lo distinguen de otros datos, como
+las imágenes:
+
+\begin{itemize}
+  \item \textbf{Es discreto.} Las unidades son palabras, no píxeles; no existe
+        una noción natural de distancia entre ``perro'' y ``gato''.
+  \item \textbf{Es ambiguo.} En ``fui al \emph{banco} a depositar'' y ``me senté
+        en el \emph{banco}'' la misma palabra tiene significados distintos.
+  \item \textbf{Es secuencial y de largo alcance.} El orden importa y las
+        dependencias pueden estar muy separadas dentro de la oración o el
+        documento.
+  \item \textbf{Sigue la ley de Zipf.} Unas pocas palabras son muy frecuentes y
+        existe una cola larga de palabras raras, de las que hay pocos ejemplos.
+  \item \textbf{Es composicional, pero no siempre.} El significado de
+        ``hot dog'' no es la suma de los de ``hot'' y ``dog''.
+\end{itemize}
+
+\subsection{Tareas típicas}
+
+Las tareas de NLP pueden ordenarse según el nivel en que se produce la salida.
+A \textbf{nivel de secuencia} se encuentran la clasificación de textos (tópico
+de una noticia, análisis de sentimiento, detección de spam) y la clasificación
+de pares de textos (inferencia en lenguaje natural, similitud semántica,
+detección de paráfrasis). A \textbf{nivel de token} se ubican el etiquetado de
+secuencias ---etiquetas gramaticales (POS) y reconocimiento de entidades
+nombradas (NER)--- y la respuesta extractiva a preguntas, que marca el inicio y
+el fin de la respuesta dentro de un pasaje. Finalmente, las tareas de
+\textbf{generación} o secuencia a secuencia incluyen la traducción automática,
+el resumen de documentos y el diálogo con asistentes basados en grandes modelos
+de lenguaje (LLM).
+
+A lo largo de los dos primeros capítulos se usa como tarea guía la
+\textbf{clasificación de noticias} del conjunto AG\_NEWS, con cuatro clases:
+\emph{World}, \emph{Sports}, \emph{Business} y \emph{Sci/Tech}.
+
+\subsection{Evolución de los métodos}
+
+La Figura~\ref{fig:evolucion} resume cinco etapas en la historia del campo. Los
+primeros sistemas (1950--1990) se basaban en gramáticas y diccionarios escritos
+a mano, como ELIZA y los sistemas expertos: eran frágiles y no escalaban. La
+etapa estadística (1990--2012) introdujo la bolsa de palabras, los $n$-gramas,
+TF-IDF y modelos como HMM, CRF y SVM. Entre 2013 y 2017 dominaron los
+\emph{embeddings} aprendidos sin etiquetas (word2vec, GloVe, fastText) junto con
+redes recurrentes y convolucionales sobre texto. La publicación del Transformer
+en 2017 abrió la etapa del preentrenamiento (ELMo, GPT, BERT), basada en
+preentrenar un modelo general y luego ajustarlo. Desde 2020, con GPT-3 y sus
+sucesores, un solo modelo resuelve muchas tareas mediante aprendizaje en
+contexto, instrucciones y aprendizaje por refuerzo con retroalimentación humana.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      era/.style={draw=UCMNavy, fill=UCMBlue!10, rounded corners=3pt, text width=2.85cm, align=center, minimum height=2.6cm, font=\scriptsize},
+      yr/.style={font=\footnotesize\bfseries, text=UCMNavy}
+    ]
+    \draw[-{Stealth[length=3mm]}, line width=1.2pt, UCMNavy] (-0.3,0) -- (15.6,0);
+    \foreach \x/\y/\t in {1.4/1950--1990/Reglas, 4.6/1990--2012/Estadístico, 7.8/2013--2017/Embeddings, 11.0/2018--2020/Preentrenamiento, 14.2/2020--/LLMs}{
+      \fill[UCMNavy] (\x,0) circle (2.5pt);
+      \node[yr, below] at (\x,-0.1) {\y};
+      \node[font=\small\bfseries, above] at (\x,0.1) {\t};
+    }
+    \node[era] at (1.4,-2.2) {Gramáticas y diccionarios escritos a mano.\\[2pt] Sistemas expertos, ELIZA.\\[2pt] Frágiles, no escalan.};
+    \node[era] at (4.6,-2.2) {Bolsa de palabras, $n$-gramas, TF-IDF.\\[2pt] Modelos de lenguaje por conteo, HMM, CRF, SVM.};
+    \node[era] at (7.8,-2.2) {word2vec, GloVe, fastText.\\[2pt] Vectores densos aprendidos sin etiquetas.\\[2pt] RNN, LSTM, CNN sobre texto.};
+    \node[era] at (11.0,-2.2) {Transformer (2017).\\[2pt] ELMo, GPT, BERT.\\[2pt] Preentrenar y luego ajustar.};
+    \node[era] at (14.2,-2.2) {GPT-3 en adelante.\\[2pt] Aprendizaje en contexto, instrucciones, RLHF.\\[2pt] Un modelo, muchas tareas.};
+  \end{tikzpicture}}
+  \caption{Evolución de los métodos de NLP.}
+  \label{fig:evolucion}
+\end{figure}
+
+El hilo conductor de esta evolución es doble: cada etapa \textbf{reduce el
+trabajo manual} de diseño de características y \textbf{aumenta la cantidad de
+datos} que se puede aprovechar.
+
+% -----------------------------------------------------------------
+\section{Metodologías de representación}
+
+\subsection{El paradigma actual: preentrenar y ajustar}
+
+El NLP moderno se organiza en dos fases (Figura~\ref{fig:pretrain-map}).
+\textbf{Aguas arriba}, se aprenden representaciones de texto a partir de corpus
+masivos \emph{sin etiquetar}: word2vec, GloVe, modelos de subpalabras o modelos
+completos como BERT y GPT. \textbf{Aguas abajo}, esas representaciones se
+reutilizan dentro de una arquitectura ---un perceptrón multicapa, una red
+convolucional, una red recurrente o un Transformer--- para resolver una tarea
+concreta con \emph{pocos} datos etiquetados.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      bx/.style={draw=UCMNavy, rounded corners=3pt, minimum width=2.9cm, minimum height=0.55cm, font=\scriptsize, align=center},
+      pre/.style={bx, fill=UCMBlue!20},
+      arc/.style={bx, fill=mitgray!25},
+      app/.style={bx, fill=AccentGreen!15, draw=AccentGreen!70!black},
+      hdr/.style={font=\small\bfseries, text=UCMNavy, align=center}
+    ]
+    \node[hdr] at (0,2.3) {Preentrenamiento\\(sin etiquetas)};
+    \node[hdr] at (5,2.3) {Arquitecturas};
+    \node[hdr] at (10,2.3) {Aplicaciones\\(con etiquetas)};
+    \node[pre] (p1) at (0,1.2) {word2vec};
+    \node[pre] (p2) at (0,0.4) {GloVe};
+    \node[pre] (p3) at (0,-0.4) {Subpalabras (fastText, BPE)};
+    \node[pre] (p4) at (0,-1.2) {BERT / GPT};
+    \node[arc] (a1) at (5,1.2) {MLP};
+    \node[arc] (a2) at (5,0.4) {CNN};
+    \node[arc] (a3) at (5,-0.4) {RNN / LSTM};
+    \node[arc] (a4) at (5,-1.2) {Atención / Transformer};
+    \node[app] (s1) at (10,1.2) {Análisis de sentimiento};
+    \node[app] (s2) at (10,0.4) {Clasificación de noticias};
+    \node[app] (s3) at (10,-0.4) {Inferencia (NLI)};
+    \node[app] (s4) at (10,-1.2) {Etiquetado, QA, \ldots};
+    \node[draw=UCMNavy, dashed, rounded corners, fit=(p1)(p4), inner sep=5pt] (P) {};
+    \node[draw=UCMNavy, dashed, rounded corners, fit=(a1)(a4), inner sep=5pt] (A) {};
+    \node[draw=AccentGreen!70!black, dashed, rounded corners, fit=(s1)(s4), inner sep=5pt] (S) {};
+    \draw[-{Stealth[length=3mm]}, line width=1.5pt, UCMNavy] (P.east) -- (A.west);
+    \draw[-{Stealth[length=3mm]}, line width=1.5pt, UCMNavy] (A.east) -- (S.west);
+  \end{tikzpicture}
+  \caption{Preentrenamiento, arquitecturas y aplicaciones. Adaptado de Zhang et al.~\cite{zhang2023}, Fig.~15.1.}
+  \label{fig:pretrain-map}
+\end{figure}
+
+\subsection{Aprendizaje autosupervisado}
+
+La clave que permite usar corpus masivos es el \textbf{aprendizaje
+autosupervisado}: se oculta una parte del texto y se la predice a partir del
+resto. El propio texto entrega la supervisión, de modo que no hay costo de
+etiquetado. Los métodos que se estudian en este libro difieren en qué ocultan y
+qué predicen: word2vec predice las palabras vecinas de una palabra central;
+GloVe reproduce las co-ocurrencias globales del corpus; BERT predice palabras
+enmascaradas usando el contexto a ambos lados; GPT predice la
+\emph{siguiente} palabra (Figura~\ref{fig:autosup}). La consecuencia es que se
+pueden usar miles de millones de palabras de Wikipedia, libros o la web para
+aprender qué \emph{significa} cada palabra.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      w/.style={draw=UCMNavy, rounded corners=2pt, minimum height=0.55cm, font=\scriptsize\ttfamily, fill=white},
+      m/.style={w, fill=UCMBlue!30, font=\scriptsize\bfseries\ttfamily}
+    ]
+    \node[font=\scriptsize\bfseries, text=UCMNavy] at (2.1,1.9) {Enmascarado (BERT)};
+    \node[w] (a1) at (0,1.3) {el};
+    \node[w, right=1pt of a1] (a2) {perro};
+    \node[m, right=1pt of a2] (a3) {[MASK]};
+    \node[w, right=1pt of a3] (a4) {al};
+    \node[w, right=1pt of a4] (a5) {gato};
+    \draw[->, StanfordRed, thick] (a2.north) to[bend left=40] (a3.north);
+    \draw[->, StanfordRed, thick] (a4.north) to[bend right=40] (a3.north);
+    \node[font=\scriptsize\bfseries, text=UCMNavy] at (8.6,1.9) {Siguiente palabra (GPT)};
+    \node[w] (b1) at (6.5,1.3) {el};
+    \node[w, right=1pt of b1] (b2) {perro};
+    \node[w, right=1pt of b2] (b3) {persigue};
+    \node[w, right=1pt of b3] (b4) {al};
+    \node[m, right=1pt of b4] (b5) {?};
+    \draw[->, StanfordRed, thick] (b4.north) to[bend left=50] (b5.north);
+    \draw[->, StanfordRed, thick] (b3.north) to[bend left=40] (b5.north);
+  \end{tikzpicture}
+  \caption{Dos formas de autosupervisión: predecir una palabra enmascarada o la siguiente palabra.}
+  \label{fig:autosup}
+\end{figure}
+
+\subsection{Un mapa de las representaciones}
+
+La Tabla~\ref{tab:mapa-repr} clasifica las representaciones de texto en cuatro
+familias. Las \textbf{dispersas} tienen dimensión igual al tamaño del
+vocabulario $|\V|$ (decenas de miles a millones); son interpretables y baratas,
+pero no tienen noción de significado. Las \textbf{densas} tienen dimensión
+$d\approx 50$--$1024$, se aprenden, y palabras de significado parecido reciben
+vectores cercanos.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Familias de representaciones de texto.}
+  \label{tab:mapa-repr}
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Familia} & \textbf{Ejemplos} & \textbf{Vector por} & \textbf{Captura} \\
+    \midrule
+    Dispersa, por conteo & One-hot, BoW, TF-IDF, $n$-gramas & documento & frecuencia, palabras clave \\
+    Densa, estática & word2vec, GloVe & palabra & similitud semántica \\
+    Densa, subpalabra & fastText, BPE & fragmento de palabra & morfología, palabras raras \\
+    Densa, contextual & ELMo, BERT, GPT & token \emph{en su contexto} & polisemia, sintaxis \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------
+\section{El ciclo de vida de los datos}
+
+En NLP la mayor parte del esfuerzo ocurre \textbf{antes} del modelo: elegir las
+fuentes, limpiarlas, etiquetarlas y tokenizarlas. Estas etapas forman un ciclo
+(Figura~\ref{fig:ciclo}), porque el monitoreo en producción revela nuevos datos
+que recolectar y nuevos errores que anotar. Las decisiones tempranas
+---por ejemplo, pasar todo a minúsculas o fijar el tamaño del vocabulario---
+\textbf{limitan} lo que el modelo puede aprender después. Una regla práctica
+resume esta idea: un modelo es tan bueno como el corpus con que se entrenó y tan
+confiable como el conjunto con que se evaluó.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      st/.style={draw=UCMNavy, fill=UCMBlue!15, rounded corners=3pt, minimum width=2.3cm, minimum height=0.6cm, font=\scriptsize\bfseries, align=center}
+    ]
+    \foreach \a/\t/\n in {90/Recolección/s1, 45/Limpieza y\\normalización/s2, 0/Anotación/s3, -45/Tokenización\\y vocabulario/s4, -90/Representación/s5, -135/Entrenamiento/s6, 180/Evaluación/s7, 135/Despliegue y\\monitoreo/s8}{
+      \node[st] (\n) at (\a:2.8) {\t};
+    }
+    \foreach \i/\j in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7, s7/s8, s8/s1}{
+      \draw[-{Stealth[length=2mm]}, UCMNavy, thick] (\i) -- (\j);
+    }
+    \node[font=\small\bfseries, text=UCMNavy, align=center] at (0,0) {Datos\\de texto};
+  \end{tikzpicture}
+  \caption{Ciclo de vida de los datos en NLP.}
+  \label{fig:ciclo}
+\end{figure}
+
+\subsection{Recolección: corpus y fuentes}
+
+La Tabla~\ref{tab:corpus} lista los corpus que se usan en este libro. Antes de
+recolectar un corpus conviene responder cuatro preguntas. La primera es de
+\textbf{representatividad}: ¿coinciden el dominio, el idioma y el registro con
+el uso real del sistema? La segunda es de \textbf{licencia y privacidad}:
+derechos de autor, datos personales y, en dominios como la salud, fichas
+clínicas. La tercera se refiere a los \textbf{sesgos}: los estereotipos
+presentes en el texto pasan a los vectores aprendidos. La cuarta es de
+\textbf{calidad}: duplicados, spam y texto generado automáticamente.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Corpus utilizados en el libro.}
+  \label{tab:corpus}
+  \begin{tabular}{@{}lp{8.5cm}@{}}
+    \toprule
+    \textbf{Corpus} & \textbf{Contenido} \\
+    \midrule
+    AG\_NEWS & 120\,000 titulares de entrenamiento y 7\,600 de prueba, 4 clases \\
+    Penn Treebank (PTB) & Artículos del \emph{Wall Street Journal}; 42\,069 oraciones de entrenamiento \\
+    WikiText-2 & Artículos de Wikipedia; conserva mayúsculas, puntuación y números \\
+    BookCorpus & Alrededor de 800 millones de palabras extraídas de libros \\
+    Wikipedia (inglés) & Alrededor de 2\,500 millones de palabras \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Limpieza y normalización}
+
+Las operaciones habituales de limpieza son pasar el texto a minúsculas, separar
+la puntuación del token anterior, eliminar marcado HTML, normalizar Unicode,
+tildes y espacios, reemplazar palabras raras por un token especial \tok{<unk>}
+y segmentar en oraciones y párrafos. Cada una de estas decisiones \textbf{pierde
+información}: al pasar a minúsculas, ``Apple'' (la empresa) y ``apple'' (la
+fruta) se funden en un solo token.
+
+Dos ejemplos concretos ilustran el proceso. Para preparar WikiText-2,
+d2l~\cite{zhang2023} trata cada línea como un párrafo, inserta un espacio antes
+de la puntuación, conserva solo los párrafos con al menos dos oraciones, separa
+las oraciones por ``\tok{ . }'', pasa todo a minúsculas y baraja los párrafos.
+En AG\_NEWS, en cambio, el texto llega con artefactos: el titular
+\texttt{"Wall St.\ Bears Claw Back Into the Black (Reuters) Reuters - Short-sellers,
+Wall Street's dwindling\textbackslash band of ultra-cynics\ldots"} contiene
+saltos de línea escapados y repite la fuente.
+
+\subsection{Anotación y particiones}
+
+Cuando la tarea requiere etiquetas manuales, se redacta una guía de anotación
+con definiciones y ejemplos límite, y se asignan varios anotadores por ejemplo.
+El grado de acuerdo entre ellos se mide con el \textbf{coeficiente kappa de
+Cohen}~\cite{cohen1960}:
+\formula{\[
+  \kappa = \frac{p_o - p_e}{1 - p_e},
+\]}
+\noindent donde $p_o$ es el acuerdo observado y $p_e$ el acuerdo esperado por
+azar. El preentrenamiento autosupervisado \emph{evita} este paso, porque las
+etiquetas salen del propio texto.
+
+Los datos se dividen en entrenamiento, validación y prueba, estratificando por
+clase. El vocabulario y cualquier estadística derivada (frecuencias, IDF) se
+calculan \emph{solo} con el conjunto de entrenamiento.
+
+\begin{alerta}[Fugas de datos típicas en texto]
+  \begin{itemize}
+    \item Duplicados o casi duplicados entre entrenamiento y prueba.
+    \item El mismo autor o documento repartido entre particiones.
+    \item Un corpus de preentrenamiento que contiene el conjunto de prueba
+          (\emph{contaminación}).
+  \end{itemize}
+\end{alerta}
+
+\subsection{Evaluación, despliegue y monitoreo}
+
+Las métricas dependen de la tarea. En clasificación se usa la exactitud y, con
+clases desbalanceadas, la precisión, el \emph{recall} y el $F_1$ macro. Los
+modelos de lenguaje se evalúan con la \textbf{perplejidad}, que se estudia en
+la Sección~\ref{sec:perplejidad}:
+\formula{\[
+  \mathrm{PPL} = \exp\Big(-\frac{1}{T}\sum_{t=1}^{T} \log P(w_t \mid w_{<t})\Big).
+\]}
+Los embeddings se evalúan de forma \emph{intrínseca} (similitud y analogías) o
+\emph{extrínseca} (desempeño en la tarea final).
+
+En producción aparece la \textbf{deriva de datos}: surgen palabras, temas y
+estilos nuevos ---un vocabulario construido en 2019 no conocía ``COVID''---. La
+tasa de tokens \tok{<unk>} es un indicador temprano de esa deriva, y reentrenar
+con nuevos datos anotados cierra el ciclo. Para documentar todo el proceso se
+recomiendan las \emph{Datasheets for Datasets}~\cite{gebru2021} y las tarjetas
+de datos y de modelos, que registran origen, composición, usos previstos y
+limitaciones.
+
+% -----------------------------------------------------------------
+\section{Del texto a los tensores}
+
+\subsection{Tokenización y vocabulario}
+
+El camino del texto al tensor tiene tres pasos (Figura~\ref{fig:tokenizacion}):
+un \textbf{tokenizador} divide el texto en tokens; un \textbf{vocabulario}
+asigna a cada token un índice entero; y una \textbf{codificación} convierte los
+índices en vectores (one-hot, bolsa de palabras o embedding).
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      st/.style={draw=UCMNavy, fill=UCMBlue!12, rounded corners=3pt, minimum height=0.9cm, text width=3.1cm, align=center, font=\scriptsize},
+      ar/.style={-{Stealth[length=2.5mm]}, thick, UCMNavy}
+    ]
+    \node[st] (t) at (0,0) {\textbf{Texto}\\\texttt{"He said: hello"}};
+    \node[st] (k) at (5.0,0) {\textbf{Tokens}\\\texttt{['he','said','hello']}};
+    \node[st] (i) at (10.0,0) {\textbf{Índices}\\\texttt{[599, 3279, 97]}};
+    \node[st] (v) at (15.0,0) {\textbf{Tensor}\\one-hot, BoW, embedding};
+    \draw[ar] (t) -- node[above, font=\scriptsize] {tokenizador} (k);
+    \draw[ar] (k) -- node[above, font=\scriptsize] {\texttt{stoi}} (i);
+    \draw[ar] (i) -- node[above, font=\scriptsize] {codificar} (v);
+  \end{tikzpicture}}%
+  \caption{Del texto al tensor.}
+  \label{fig:tokenizacion}
+\end{figure}
+
+Un \textbf{token} es la unidad mínima que procesa el modelo, y su elección es un
+compromiso. Si los tokens son palabras, las secuencias son cortas pero el
+vocabulario es enorme y aparecen palabras fuera de vocabulario. Si son
+caracteres, el vocabulario es mínimo pero las secuencias son muy largas. Las
+\textbf{subpalabras}, obtenidas por ejemplo con BPE
+(Sección~\ref{sec:bpe}), son un punto intermedio y constituyen el estándar en
+los modelos modernos.
+
+El \textbf{vocabulario} es una biyección entre tokens e índices enteros,
+construida contando los tokens del corpus de entrenamiento. En AG\_NEWS, con el
+tokenizador \texttt{basic\_english}, el vocabulario tiene $|\V| = 95\,810$
+tokens. Un filtro \texttt{min\_freq} descarta los tokens raros, que pasan a
+\tok{<unk>}. Además se reservan tokens especiales: \tok{<unk>}, \tok{<pad>}
+(relleno), \tok{<cls>} (clasificación), \tok{<sep>} (separador) y \tok{<mask>}
+(enmascarado).
+
+\subsection{Tokenización en PyTorch}
+
+El Código~\ref{lst:tokenizacion} construye el vocabulario de AG\_NEWS con
+\texttt{torchtext}. Los conjuntos de \texttt{torchtext} son iteradores, por lo
+que se convierten a listas para recorrerlos varias veces. Cada ejemplo es un
+par \texttt{(etiqueta, texto)} con etiqueta en $\{1,2,3,4\}$; al entrenar se le
+resta 1. El tokenizador \texttt{basic\_english} pasa a minúsculas y separa la
+puntuación: es una decisión de \emph{limpieza} tomada por el tokenizador. Como
+se indicó antes, el vocabulario se construye solo con el conjunto de
+entrenamiento.
+
+\begin{lstlisting}[caption={Tokenización y vocabulario de AG\_NEWS.}, label={lst:tokenizacion}]
+import torchtext, collections
+train_ds, test_ds = torchtext.datasets.AG_NEWS(root='./data')
+train_ds, test_ds = list(train_ds), list(test_ds)
+classes = ['World', 'Sports', 'Business', 'Sci/Tech']
+
+tokenizer = torchtext.data.utils.get_tokenizer('basic_english')
+tokenizer('He said: hello')          # ['he', 'said', 'hello']
+
+counter = collections.Counter()
+for (label, line) in train_ds:
+    counter.update(tokenizer(line))
+vocab = torchtext.vocab.vocab(counter, min_freq=1)
+
+stoi = vocab.get_stoi()              # token -> indice
+def encode(x):
+    return [stoi[s] for s in tokenizer(x)]
+
+encode('I love to play with my words')
+# [599, 3279, 97, 1220, 329, 225, 7368]
+\end{lstlisting}
+
+% -----------------------------------------------------------------
+\section{Representaciones clásicas}
+
+\subsection{Codificación one-hot}
+
+La representación más simple asigna a la palabra $w_i$ del vocabulario el
+vector canónico $\mathbf{e}_i \in \{0,1\}^{|\V|}$, con un uno en la posición $i$
+y ceros en las demás:
+\[
+  \text{perro} \mapsto (0,\dots,0,\underbrace{1}_{i},0,\dots,0).
+\]
+Para comparar vectores se usa la \textbf{similitud coseno}:
+\formula{\[
+  \cos(\mathbf{x},\mathbf{y}) = \frac{\mathbf{x}^\top\mathbf{y}}{\|\mathbf{x}\|\,\|\mathbf{y}\|} \in [-1,1].
+\]}
+El problema es que, para dos palabras distintas, $\mathbf{e}_i^\top\mathbf{e}_j=0$,
+de modo que $\cos(\text{perro},\text{gato}) = \cos(\text{perro},\text{bolsa}) = 0$:
+la representación \textbf{no puede expresar similitud}, y además su dimensión es
+$|\V|$. Aun así, el one-hot es la base de todo lo que sigue: multiplicar
+$\mathbf{e}_i$ por una matriz $\mathbf{W}\in\R^{d\times|\V|}$ selecciona la
+columna $i$ de $\mathbf{W}$. Eso es exactamente una capa de \textbf{embedding}
+(\texttt{nn.Embedding}), que se estudia en el Capítulo~\ref{cap:rnn}.
+
+\subsection{Bolsa de palabras}
+
+En la representación de \textbf{bolsa de palabras} (\emph{bag of words}, BoW),
+cada componente del vector de un documento cuenta cuántas veces aparece una
+palabra; equivale a sumar los vectores one-hot de sus palabras. Esta
+representación ignora el orden ---``el perro mordió al hombre'' y ``el hombre
+mordió al perro'' tienen el mismo vector---, pero funciona sorprendentemente
+bien para identificar tópicos: palabras como \emph{stocks} y \emph{dollar}
+apuntan a economía; \emph{snow} y \emph{weather}, al clima.
+
+\begin{lstlisting}[caption={Bolsa de palabras con scikit-learn.}, label={lst:bow}]
+from sklearn.feature_extraction.text import CountVectorizer
+corpus = ['I like hot dogs.', 'The dog ran fast.', 'Its hot outside.']
+vec = CountVectorizer().fit(corpus)
+vec.transform(['My dog likes hot dogs on a hot day.']).toarray()
+\end{lstlisting}
+
+El Código~\ref{lst:bow} aprende un vocabulario de nueve palabras a partir de un
+corpus mínimo (``I'' se descarta por tener un solo carácter) y codifica una
+oración nueva. El resultado aparece en la Tabla~\ref{tab:bow}. Se observan tres
+limitaciones: las palabras ``my'', ``likes'', ``on'', ``a'' y ``day'' no están
+en el vocabulario y se \textbf{pierden}; ``likes'' y ``like'' son tokens
+distintos, igual que ``dogs'' y ``dog'', porque no hay noción de morfología; y
+el orden desaparece.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Vector BoW de ``My dog likes hot dogs on a hot day.''}
+  \label{tab:bow}
+  \begin{tabular}{ccccccccc}
+    \toprule
+    dog & dogs & fast & hot & its & like & outside & ran & the \\
+    \midrule
+    \textbf{1} & \textbf{1} & 0 & \textbf{2} & 0 & 0 & 0 & 0 & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Un clasificador lineal sobre la bolsa de palabras}
+
+Sobre la representación BoW puede entrenarse una regresión logística
+multinomial:
+\formula{\[
+  \hat{\mathbf{y}} = \mathrm{softmax}(\mathbf{W}\,\mathbf{x}_{\text{BoW}} + \mathbf{b}),\qquad \mathbf{W}\in\R^{4\times|\V|}.
+\]}
+Cada fila de $\mathbf{W}$ asigna un peso a cada palabra para una de las cuatro
+clases. El Código~\ref{lst:bowclf} muestra la implementación del laboratorio: la
+función \texttt{bowify} actúa como \texttt{collate\_fn} del \texttt{DataLoader}
+y convierte cada minilote de textos en vectores BoW.
+
+\begin{lstlisting}[caption={Clasificador lineal sobre BoW en PyTorch.}, label={lst:bowclf}]
+def to_bow(text, bow_vocab_size=vocab_size):
+    res = torch.zeros(bow_vocab_size)
+    for i in encode(text):
+        if i < bow_vocab_size:
+            res[i] += 1
+    return res
+
+def bowify(b):   # collate_fn del DataLoader
+    return (torch.LongTensor([t[0]-1 for t in b]),
+            torch.stack([to_bow(t[1]) for t in b]))
+
+train_loader = DataLoader(train_ds, batch_size=16,
+                          collate_fn=bowify, shuffle=True)
+
+net = torch.nn.Sequential(
+        torch.nn.Linear(vocab_size, 4),
+        torch.nn.LogSoftmax(dim=1))
+# Adam(lr=0.01) + NLLLoss
+\end{lstlisting}
+
+Tras unos 15\,000 ejemplos (menos de un octavo de época), la exactitud de
+entrenamiento alcanza aproximadamente un 86\%. El costo es alto: el modelo tiene
+$4\times 95\,810 \approx 383$ mil parámetros, y cada entrada es un vector de
+dimensión 95\,810 compuesto casi por completo de ceros.
+
+\subsection{$N$-gramas}
+
+Hay expresiones de varias palabras cuyo significado no es la suma de sus partes:
+\emph{hot dog}, \emph{Nueva York}, \emph{no me gusta}. Un \textbf{$n$-grama} es
+una secuencia de $n$ tokens consecutivos. Una representación por bigramas
+incluye en el vocabulario tanto las palabras como los pares de palabras, y
+recupera así parte del \textbf{orden local}. Con
+\texttt{ngram\_range=(1,2)}, por ejemplo, la oración ``I like hot dogs'' produce
+los elementos \{i, like, hot, dogs, \textbf{i like}, \textbf{like hot},
+\textbf{hot dogs}\}.
+
+El precio es una explosión del vocabulario. En AG\_NEWS, pasar de unigramas a
+unigramas más bigramas lleva el vocabulario de 95\,810 a 1\,308\,842 entradas,
+un factor de 13.7 (Figura~\ref{fig:ngramas}). Las soluciones habituales son
+subir \texttt{min\_freq} o reducir la dimensión con embeddings.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        ybar, width=7cm, height=4.6cm,
+        symbolic x coords={Unigramas, Uni+bigramas},
+        xtick=data, ymin=0, ymax=1500,
+        ylabel={\small Tamaño (miles)},
+        nodes near coords, nodes near coords style={font=\scriptsize},
+        every axis plot/.append style={fill=UCMBlue!60, draw=UCMNavy},
+        tick label style={font=\small}, bar width=1.1cm,
+        enlarge x limits=0.5
+      ]
+      \addplot coordinates {(Unigramas,95.8) (Uni+bigramas,1308.8)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Tamaño del vocabulario de AG\_NEWS con unigramas y con unigramas más bigramas.}
+  \label{fig:ngramas}
+\end{figure}
+
+\subsection{TF-IDF}
+
+En la bolsa de palabras todas las palabras pesan igual, pero ``el'', ``de'' o
+``a'' aportan poco para clasificar. La ponderación \textbf{TF-IDF} reduce el
+peso de las palabras que aparecen en muchos documentos:
+\formula{\[
+  w_{ij} = \mathrm{tf}_{ij} \times \log\frac{N}{\mathrm{df}_i},
+\]}
+\noindent donde $\mathrm{tf}_{ij}$ es el número de veces que la palabra $i$
+aparece en el documento $j$ (el valor BoW), $N$ es el número de documentos de la
+colección y $\mathrm{df}_i$ es el número de documentos que contienen la palabra
+$i$. Si una palabra aparece en \emph{todos} los documentos, $\mathrm{df}_i=N$ y
+su peso es cero.
+
+En scikit-learn, \texttt{TfidfVectorizer(ngram\_range=(1,2))} usa un IDF
+suavizado, $\log\frac{1+N}{1+\mathrm{df}_i}+1$, y normaliza cada vector a norma
+$L_2$ unitaria. Para la oración ``My dog likes hot dogs on a hot day.'', la
+palabra ``hot'' recibe un peso de 0.66, mientras que ``dog'', ``dogs'' y
+``hot dogs'' reciben 0.43.
+
+\begin{idea}[Límite de las representaciones por conteo]
+  Las representaciones por conteo no representan \textbf{significado} ni
+  \textbf{orden}. Como escribió J.~R.~Firth en 1935: ``\emph{The complete
+  meaning of a word is always contextual, and no study of meaning apart from
+  context can be taken seriously.}''
+\end{idea}
+
+% -----------------------------------------------------------------
+\section{Embeddings de palabras}
+
+\subsection{La hipótesis distribucional}
+
+``Conocerás una palabra por la compañía que mantiene''~\cite{firth1957}: las
+palabras que aparecen en contextos parecidos tienen significados parecidos. En
+la frase ``Tomé un \underline{\hspace{1cm}} de café'' caben ``taza'', ``vaso'' o
+``sorbo'', y esa intercambiabilidad revela su cercanía semántica. Un
+\textbf{embedding} asigna a cada palabra un vector denso
+$\mathbf{v}_w\in\R^d$, con $d\ll|\V|$, y se aprende \emph{prediciendo el
+contexto}, es decir, de forma autosupervisada.
+
+En un buen espacio de embeddings, las direcciones codifican relaciones
+(Figura~\ref{fig:distribucional}): la diferencia entre ``reina'' y ``rey'' es
+aproximadamente igual a la diferencia entre ``mujer'' y ``hombre'',
+$\mathbf{v}_{\text{reina}} - \mathbf{v}_{\text{rey}} \approx
+\mathbf{v}_{\text{mujer}} - \mathbf{v}_{\text{hombre}}$, y palabras como
+``perro'' y ``gato'' quedan próximas.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.0,
+      pt/.style={circle, fill=UCMNavy, inner sep=1.5pt},
+      lb/.style={font=\small}
+    ]
+    \draw[->, mitgray] (-0.3,0) -- (5,0);
+    \draw[->, mitgray] (0,-0.3) -- (0,4);
+    \node[pt] (r) at (1,1) {}; \node[lb, below] at (r) {rey};
+    \node[pt] (q) at (1.6,3) {}; \node[lb, above] at (q) {reina};
+    \node[pt] (h) at (3.2,0.6) {}; \node[lb, below] at (h) {hombre};
+    \node[pt] (m) at (3.8,2.6) {}; \node[lb, above] at (m) {mujer};
+    \draw[-{Stealth}, StanfordRed, thick] (r) -- (q);
+    \draw[-{Stealth}, StanfordRed, thick] (h) -- (m);
+    \node[pt, fill=AccentGreen] at (0.5,2.2) {}; \node[lb, left] at (0.5,2.2) {perro};
+    \node[pt, fill=AccentGreen] at (0.8,2.5) {}; \node[lb, above] at (0.8,2.5) {gato};
+  \end{tikzpicture}
+  \caption{Esquema de un espacio de embeddings: las direcciones codifican relaciones.}
+  \label{fig:distribucional}
+\end{figure}
+
+\subsection{word2vec: skip-gram y CBOW}
+
+word2vec~\cite{mikolov2013} propone dos modelos (Figura~\ref{fig:w2v}). En
+\textbf{skip-gram}, la palabra central predice las palabras de su contexto. Cada
+palabra tiene dos vectores: $\mathbf{v}_i$ cuando actúa como palabra
+\emph{central} y $\mathbf{u}_i$ cuando actúa como \emph{contexto}. La
+probabilidad de observar la palabra de contexto $w_o$ dada la central $w_c$ es
+un softmax sobre productos punto:
+\formula{\[
+  P(w_o \mid w_c) = \frac{\exp(\mathbf{u}_o^\top \mathbf{v}_c)}{\sum_{i\in\V} \exp(\mathbf{u}_i^\top \mathbf{v}_c)}.
+\]}
+En \textbf{CBOW} (\emph{continuous bag of words}) ocurre lo contrario: el
+contexto predice la palabra central. Con una ventana de tamaño $m$, se
+promedian los $2m$ vectores de contexto,
+$\bar{\mathbf{v}}_o = \frac{1}{2m}\sum_{k=1}^{2m}\mathbf{v}_{o_k}$, y
+\formula{\[
+  P(w_c \mid \mathcal{W}_o) = \frac{\exp(\mathbf{u}_c^\top \bar{\mathbf{v}}_o)}{\sum_{i\in\V} \exp(\mathbf{u}_i^\top \bar{\mathbf{v}}_o)}.
+\]}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      w/.style={draw=UCMNavy, rounded corners=2pt, minimum height=0.55cm, minimum width=1.1cm, font=\scriptsize\ttfamily, fill=white},
+      c/.style={w, fill=UCMBlue!35, font=\scriptsize\bfseries\ttfamily}
+    ]
+    \node[font=\small\bfseries] at (2.5,2.0) {Skip-gram};
+    \node[w] (a1) at (0,0) {el};
+    \node[w] (a2) at (1.25,0) {perro};
+    \node[c] (a3) at (2.5,0) {persigue};
+    \node[w] (a4) at (3.75,0) {al};
+    \node[w] (a5) at (5,0) {gato};
+    \foreach \n/\h in {a1/1.4,a2/0.9,a4/0.9,a5/1.4}{\draw[-{Stealth}, StanfordRed, thick] ([xshift=-2pt]a3.north) .. controls +(0,\h) and +(0,\h) .. (\n.north);}
+    \begin{scope}[xshift=7cm]
+      \node[font=\small\bfseries] at (2.5,2.0) {CBOW};
+      \node[w] (b1) at (0,0) {el};
+      \node[w] (b2) at (1.25,0) {perro};
+      \node[c] (b3) at (2.5,0) {persigue};
+      \node[w] (b4) at (3.75,0) {al};
+      \node[w] (b5) at (5,0) {gato};
+      \foreach \n/\h in {b1/1.4,b2/0.9,b4/0.9,b5/1.4}{\draw[-{Stealth}, AccentGreen, thick] (\n.north) .. controls +(0,\h) and +(0,\h) .. ([xshift=2pt]b3.north);}
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Skip-gram: la palabra central predice el contexto. CBOW: el contexto predice la palabra central.}
+  \label{fig:w2v}
+\end{figure}
+
+Para un texto de largo $T$ y ventana $m$, la verosimilitud de skip-gram es el
+producto de todas esas probabilidades, y el entrenamiento minimiza su
+logaritmo negativo:
+\[
+  \prod_{t=1}^{T} \prod_{\substack{-m\le j\le m\\ j\ne 0}} P\big(w^{(t+j)} \mid w^{(t)}\big)
+  \quad\Longrightarrow\quad
+  \mathcal{L} = -\sum_{t=1}^{T} \sum_{\substack{-m\le j\le m\\ j\ne 0}} \log P\big(w^{(t+j)} \mid w^{(t)}\big).
+\]
+Tras el entrenamiento, skip-gram usa los vectores centrales $\mathbf{v}_i$ como
+embeddings; CBOW usa los vectores de contexto.
+
+\subsection{El gradiente de skip-gram y su costo}
+
+Tomando logaritmo en la probabilidad de skip-gram,
+\[
+  \log P(w_o\mid w_c) = \mathbf{u}_o^\top \mathbf{v}_c - \log\Big(\sum_{i\in\V}\exp(\mathbf{u}_i^\top \mathbf{v}_c)\Big),
+\]
+y derivando respecto del vector central se obtiene
+\formula{\[
+  \frac{\partial \log P(w_o\mid w_c)}{\partial \mathbf{v}_c} = \mathbf{u}_o - \sum_{j\in\V} P(w_j \mid w_c)\,\mathbf{u}_j .
+\]}
+El gradiente es el vector del contexto \textbf{observado} menos el vector de
+contexto \textbf{esperado} bajo el modelo. El problema es computacional: cada
+paso de descenso de gradiente requiere $P(w_j\mid w_c)$ para \textbf{todo}
+$j\in\V$, con un costo $O(|\V|)$ cuando $|\V|$ es del orden de cientos de miles
+o millones. Las dos aproximaciones siguientes resuelven este problema.
+
+\subsection{Muestreo negativo}
+
+El muestreo negativo reformula el problema como una clasificación binaria:
+¿es $(w_c, w_o)$ un par real del corpus? Se modela
+\[
+  P(D=1 \mid w_c, w_o) = \sigma(\mathbf{u}_o^\top \mathbf{v}_c), \qquad \sigma(x) = \frac{1}{1+e^{-x}}.
+\]
+Si solo se usaran pares positivos, la solución trivial sería hacer los vectores
+enormes para que $\sigma\to 1$. Por eso se añaden $K$ palabras de
+\textbf{ruido} $w_k$, muestreadas de una distribución $P(w)$, y se aproxima
+\[
+  P(w^{(t+j)}\mid w^{(t)}) \approx P(D=1\mid w^{(t)}, w^{(t+j)}) \prod_{k=1}^{K} P(D=0\mid w^{(t)}, w_k).
+\]
+La pérdida resultante para un par es
+\formula{\[
+  -\log \sigma\big(\mathbf{u}_{i_{t+j}}^\top \mathbf{v}_{i_t}\big) - \sum_{k=1}^{K} \log \sigma\big(-\mathbf{u}_{h_k}^\top \mathbf{v}_{i_t}\big),
+\]}
+\noindent donde $i_t$ es el índice de la palabra central, $i_{t+j}$ el del
+contexto real y $h_k$ los del ruido. Se trata de una \textbf{entropía cruzada
+binaria}: etiqueta 1 para el contexto real y 0 para el ruido, con costo $O(K)$.
+La distribución de ruido suaviza la frecuencia, $P(w)\propto
+\mathrm{count}(w)^{0.75}$, de modo que las palabras raras se muestrean más de lo
+que su frecuencia indicaría. En d2l se usa $K=5$.
+
+\subsection{Softmax jerárquico}
+
+La alternativa es organizar el vocabulario como las hojas de un árbol binario
+(Figura~\ref{fig:hsoftmax}). Cada nodo interno $n$ tiene un vector
+$\mathbf{u}_n$ y en cada nodo se decide ir a la izquierda o a la derecha con una
+sigmoide:
+\formula{\[
+  P(w_o\mid w_c) = \prod_{j=1}^{L(w_o)-1} \sigma\Big(\big[\!\big[ n(w_o,j{+}1) = \mathrm{izq}(n(w_o,j)) \big]\!\big]\, \mathbf{u}_{n(w_o,j)}^\top \mathbf{v}_c\Big),
+\]}
+\noindent donde $[\![x]\!]$ vale $+1$ si $x$ es verdadero y $-1$ si no, y
+$L(w)$ es el número de nodos en el camino de la raíz a $w$. Para la hoja $w_3$
+de la figura, el camino es izquierda, derecha, izquierda:
+\[
+  P(w_3\mid w_c) = \sigma(\mathbf{u}_{n_1}^\top\mathbf{v}_c)\,\sigma(-\mathbf{u}_{n_2}^\top\mathbf{v}_c)\,\sigma(\mathbf{u}_{n_4}^\top\mathbf{v}_c).
+\]
+Como $\sigma(x)+\sigma(-x)=1$, las probabilidades de todas las hojas suman uno
+sin necesidad de normalizar, y el costo baja a $O(\log_2|\V|)$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+      level distance=1cm,
+      level 1/.style={sibling distance=2.6cm},
+      level 2/.style={sibling distance=1.3cm},
+      inn/.style={circle, draw=UCMNavy, fill=UCMBlue!20, minimum size=6mm, inner sep=0pt, font=\scriptsize},
+      leaf/.style={rectangle, draw=UCMNavy, fill=white, minimum size=6mm, font=\scriptsize}
+    ]
+    \node[inn] {$n_1$}
+    child {node[inn] {$n_2$}
+        child {node[leaf] {$w_1$}}
+        child {node[inn] {$n_4$}
+            child {node[leaf, fill=StanfordRed!20] {$w_3$}}
+            child {node[leaf] {$w_4$}}
+          }
+      }
+    child {node[inn] {$n_3$}
+        child {node[leaf] {$w_5$}}
+        child {node[leaf] {$w_6$}}
+      };
+  \end{tikzpicture}
+  \caption{Softmax jerárquico: las palabras son hojas de un árbol binario.}
+  \label{fig:hsoftmax}
+\end{figure}
+
+\subsection{Preparación de los datos y entrenamiento en PTB}
+
+El entrenamiento de skip-gram con muestreo negativo sobre Penn Treebank sigue
+cuatro pasos de preparación. Primero, se construye el vocabulario de las 42\,069
+oraciones con \texttt{min\_freq=10}, lo que da $|\V|=6\,719$; el resto de las
+palabras pasa a \tok{<unk>}. Segundo, se \textbf{submuestrean} las palabras
+frecuentes: cada token $w_i$ se descarta con probabilidad
+\formula{\[
+  P(w_i) = \max\Big(1 - \sqrt{\frac{t}{f(w_i)}},\ 0\Big),\qquad t = 10^{-4},
+\]}
+\noindent donde $f(w_i)$ es su frecuencia relativa. Así, ``the'' baja de 50\,770
+a unas 2\,010 apariciones, mientras que ``join'' conserva sus 45. Tercero, se
+generan los pares central--contexto: para cada palabra central se sortea una
+ventana entre 1 y \texttt{max\_window\_size}$=5$, lo que produce alrededor de 1.5
+millones de pares. Cuarto, se muestrean $K=5$ palabras de ruido por cada palabra
+de contexto. Como cada palabra central tiene un número distinto de contextos, se
+rellena con ceros y se usa una \textbf{máscara}. Con lotes de 512, el campo
+\texttt{centers} tiene forma $(512,1)$ y los campos
+\texttt{contexts\_negatives}, \texttt{masks} y \texttt{labels} tienen forma
+$(512,60)$.
+
+\begin{lstlisting}[caption={Skip-gram con muestreo negativo.}, label={lst:skipgram}]
+embed_size = 100
+net = nn.Sequential(
+    nn.Embedding(len(vocab), embed_size),  # v
+    nn.Embedding(len(vocab), embed_size))  # u
+
+def skip_gram(center, ctx_neg, embed_v, embed_u):
+    v = embed_v(center)        # (B, 1, d)
+    u = embed_u(ctx_neg)       # (B, L, d)
+    return torch.bmm(v, u.permute(0, 2, 1))  # (B, 1, L)
+
+# perdida: BCE con logits, enmascarada
+l = F.binary_cross_entropy_with_logits(
+        pred.reshape(label.shape), label,
+        weight=mask, reduction='none').mean(1)
+l = l / mask.sum(1) * mask.shape[1]
+\end{lstlisting}
+
+El Código~\ref{lst:skipgram} implementa el modelo con dos capas de embedding,
+una para los vectores centrales y otra para los de contexto. Se entrena con
+Adam, tasa de aprendizaje 0.002, cinco épocas y lotes de 512, y la pérdida final
+es cercana a 0.41. Para usar los embeddings se calcula la similitud coseno entre
+el vector de una consulta y todas las filas de la matriz de embeddings. Con
+$d=100$, los vecinos más cercanos de ``chip'' son ``microprocessor'' (0.70),
+``mips'' (0.65) e ``intel'' (0.64). Nadie le dijo al modelo que ``chip'' es un
+componente electrónico: lo dedujo de los contextos.
+
+\subsection{GloVe: estadísticas globales de co-ocurrencia}
+
+Sea $x_{ij}$ el número de veces que la palabra $w_j$ aparece en el contexto de
+$w_i$ en \emph{todo} el corpus. La pérdida de skip-gram puede reescribirse como
+\[
+  -\sum_{i\in\V}\sum_{j\in\V} x_{ij}\log q_{ij}, \qquad q_{ij} = \frac{\exp(\mathbf{u}_j^\top\mathbf{v}_i)}{\sum_{k}\exp(\mathbf{u}_k^\top\mathbf{v}_i)}.
+\]
+Esta forma tiene dos problemas: normalizar $q_{ij}$ es caro y las
+co-ocurrencias raras pesan demasiado. GloVe~\cite{pennington2014} usa en su
+lugar una \textbf{pérdida cuadrática sobre los logaritmos de los conteos}:
+\formula{\[
+  \sum_{i\in\V}\sum_{j\in\V} h(x_{ij})\big(\mathbf{u}_j^\top\mathbf{v}_i + b_i + c_j - \log x_{ij}\big)^2,
+\]}
+\noindent con $h(x) = (x/c)^{\alpha}$ si $x<c$ y $h(x)=1$ en otro caso, donde
+$\alpha=0.75$ y $c=100$. Como $h(0)=0$, solo se muestrean los pares con
+$x_{ij}>0$. Por simetría, el embedding final de una palabra es
+$\mathbf{u}_i+\mathbf{v}_i$.
+
+¿Por qué funciona? La Tabla~\ref{tab:glove} reproduce el ejemplo del artículo
+original. El \textbf{cociente} de probabilidades condicionales separa lo que
+distingue a \emph{ice} (hielo) de \emph{steam} (vapor) ---\emph{solid} frente a
+\emph{gas}, con cocientes lejanos a uno--- de lo que comparten (\emph{water}) o
+no les concierne (\emph{fashion}), con cocientes cercanos a uno. GloVe ajusta
+los vectores para que $(\mathbf{u}_j-\mathbf{u}_k)^\top\mathbf{v}_i \approx
+\log(p_{ij}/p_{ik})$.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Cocientes de co-ocurrencia. Fuente: Pennington et al.~\cite{pennington2014}, Tabla~1.}
+  \label{tab:glove}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    $w_k$ & solid & gas & water & fashion \\
+    \midrule
+    $P(w_k\mid\text{ice})$ & 0.00019 & 0.000066 & 0.003 & 0.000017 \\
+    $P(w_k\mid\text{steam})$ & 0.000022 & 0.00078 & 0.0022 & 0.000018 \\
+    \midrule
+    cociente & \textbf{8.9} & \textbf{0.085} & 1.36 & 0.96 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Embeddings de subpalabras: fastText}
+
+word2vec y GloVe tratan ``perro'', ``perros'' y ``perrito'' como símbolos
+independientes y no tienen vector para las palabras \textbf{fuera del
+vocabulario}. En español, con su rica morfología (``comer'', ``comemos'',
+``comiéramos''\ldots), el problema es grave. fastText~\cite{bojanowski2017}
+representa cada palabra como la suma de los vectores de sus subpalabras:
+\formula{\[
+  \mathbf{v}_w = \sum_{g\in\mathcal{G}_w} \mathbf{z}_g,
+\]}
+\noindent donde $\mathcal{G}_w$ contiene los $n$-gramas de caracteres de largo 3
+a 6 de la palabra más la palabra completa, y $\mathbf{z}_g$ es el vector del
+subtoken $g$. El resto del modelo es skip-gram. Para ``where'' con $n=3$, los
+subtokens son \texttt{<wh}, \texttt{whe}, \texttt{her}, \texttt{ere},
+\texttt{re>} y la palabra completa \texttt{<where>}. Los símbolos \texttt{<} y
+\texttt{>} marcan el inicio y el fin de palabra, de modo que \texttt{<her>} (la
+palabra ``her'') es distinto de \texttt{her} (el trigrama dentro de ``where'').
+La ventaja es que las palabras raras y nuevas obtienen buenos vectores gracias a
+las subpalabras compartidas; la desventaja, que el vocabulario de subtokens es
+mucho mayor y el modelo tiene más parámetros.
+
+\subsection{Byte Pair Encoding}\label{sec:bpe}
+
+El algoritmo \textbf{Byte Pair Encoding} (BPE)~\cite{sennrich2016} construye un
+vocabulario de subpalabras de \textbf{largo variable} y \textbf{tamaño fijo}:
+
+\begin{enumerate}
+  \item Inicializar los símbolos con los caracteres, un símbolo de fin de
+        palabra \texttt{\_} y \texttt{[UNK]}.
+  \item Escribir cada palabra del corpus como secuencia de símbolos, con su
+        frecuencia.
+  \item Contar los pares de símbolos adyacentes, ponderados por frecuencia, y
+        \textbf{fusionar el más frecuente} en un símbolo nuevo.
+  \item Repetir el paso 3 un número fijo de veces.
+\end{enumerate}
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Las diez primeras fusiones de BPE sobre el corpus \texttt{fast\_}$\times 4$, \texttt{faster\_}$\times 3$, \texttt{tall\_}$\times 5$, \texttt{taller\_}$\times 4$ (d2l).}
+  \label{tab:bpe}
+  \begin{tabular}{@{}cl@{\hspace{20pt}}cl@{}}
+    \toprule
+    \# & fusión & \# & fusión \\
+    \midrule
+    1 & \texttt{t a} $\to$ \texttt{ta} & 6 & \texttt{fas t} $\to$ \texttt{fast} \\
+    2 & \texttt{ta l} $\to$ \texttt{tal} & 7 & \texttt{e r} $\to$ \texttt{er} \\
+    3 & \texttt{tal l} $\to$ \texttt{tall} & 8 & \texttt{er \_} $\to$ \texttt{er\_} \\
+    4 & \texttt{f a} $\to$ \texttt{fa} & 9 & \texttt{tall \_} $\to$ \texttt{tall\_} \\
+    5 & \texttt{fa s} $\to$ \texttt{fas} & 10 & \texttt{fast \_} $\to$ \texttt{fast\_} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+La Tabla~\ref{tab:bpe} muestra las fusiones aprendidas en un corpus de juguete.
+Las palabras nuevas se segmentan buscando el prefijo más largo presente en el
+vocabulario: \texttt{tallest\_} se convierte en \texttt{tall e s t \_} y
+\texttt{fatter\_} en \texttt{fa t t er\_}. BPE es el tokenizador que usan GPT y
+la mayoría de los grandes modelos de lenguaje actuales.
+
+\subsection{Similitud y analogías con GloVe preentrenado}
+
+Los vectores GloVe preentrenados sobre Wikipedia (vocabulario de 400\,000
+palabras, $d=50$) producen vecindarios más limpios que el word2vec entrenado en
+PTB, gracias al corpus mucho mayor. Por ejemplo, los vecinos de ``chip'' son
+``chips'' (0.86) e ``intel'' (0.75); los de ``baby'', ``babies'' (0.84) y
+``boy'' (0.80); y los de ``beautiful'', ``lovely'' (0.92) y ``gorgeous''
+(0.89). Usar estos vectores sin reentrenar es la forma más simple de
+\textbf{transferencia} en NLP.
+
+Las analogías del tipo $a:b::c:d$ (``$a$ es a $b$ como $c$ es a $d$'') se
+resuelven buscando la palabra cuyo vector es más cercano a
+$\mathbf{v}_c + \mathbf{v}_b - \mathbf{v}_a$:
+\formula{\[
+  d = \arg\max_{w}\ \cos\big(\mathbf{v}_w,\ \mathbf{v}_c + \mathbf{v}_b - \mathbf{v}_a\big).
+\]}
+La Tabla~\ref{tab:analogias} muestra analogías semánticas y sintácticas
+resueltas correctamente.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Analogías resueltas con GloVe.}
+  \label{tab:analogias}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Analogía & Tipo \\
+    \midrule
+    man : woman :: son : \textbf{daughter} & semántica \\
+    beijing : china :: tokyo : \textbf{japan} & semántica \\
+    bad : worst :: big : \textbf{biggest} & sintáctica \\
+    do : did :: go : \textbf{went} & sintáctica \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{alerta}[Sesgos]
+  Las mismas operaciones vectoriales que resuelven analogías revelan los
+  \textbf{sesgos} del corpus, por ejemplo entre género y profesiones.
+\end{alerta}
+
+% -----------------------------------------------------------------
+\section{Hacia las representaciones contextuales}
+
+\subsection{De embeddings estáticos a contextuales}
+
+word2vec y GloVe asignan \textbf{un} vector a cada palabra, $f(x)$, sin
+importar el contexto. En ``fui al \textbf{banco} a depositar dinero'' y ``me
+senté en el \textbf{banco} de la plaza'', ``banco'' recibe el mismo vector. Una
+representación \textbf{sensible al contexto}, $f(x, c(x))$, hace depender el
+vector de un token de la oración completa. Los primeros ejemplos fueron TagLM,
+CoVe y ELMo~\cite{peters2018}.
+
+La Tabla~\ref{tab:elmo-gpt-bert} compara tres modelos que marcaron este cambio.
+ELMo usa un contexto bidireccional con LSTM, pero requiere una arquitectura
+específica para cada tarea. GPT~\cite{radford2018} usa un decodificador
+Transformer y una arquitectura genérica, pero su contexto va solo de izquierda a
+derecha. BERT~\cite{devlin2019} combina lo mejor de ambos: contexto
+\textbf{bidireccional} y arquitectura \textbf{agnóstica a la tarea}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{ELMo, GPT y BERT.}
+  \label{tab:elmo-gpt-bert}
+  \begin{tabular}{@{}l>{\raggedright}p{3.2cm}>{\raggedright}p{3.2cm}>{\raggedright\arraybackslash}p{3.6cm}@{}}
+    \toprule
+    & \textbf{ELMo} & \textbf{GPT} & \textbf{BERT} \\
+    \midrule
+    Contexto & bidireccional & izquierda $\to$ derecha & bidireccional \\
+    Red & biLSTM & decodificador Transformer & codificador Transformer \\
+    Tarea final & arquitectura específica & genérica & genérica \\
+    Ajuste & red congelada; se añaden rasgos & todos los parámetros & todos los parámetros y una capa de salida \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{El ciclo de vida de los datos aplicado a BERT}
+
+El preentrenamiento de BERT se estudia en detalle en el
+Capítulo~\ref{cap:preentrenamiento}, pero su preparación de datos sirve aquí
+para repasar el ciclo de vida completo. En la versión en miniatura de
+d2l~\cite{zhang2023}: (1) el \textbf{corpus} es WikiText-2, más del doble que
+PTB, con mayúsculas, puntuación y números; (2) la \textbf{limpieza} conserva los
+párrafos con al menos dos oraciones, pasa a minúsculas y baraja; (3) las
+\textbf{etiquetas} se generan automáticamente, formando pares de oraciones
+adyacentes y eligiendo al azar las posiciones a enmascarar (excluyendo
+\tok{<cls>} y \tok{<sep>}); (4) el \textbf{vocabulario} usa
+\texttt{min\_freq=5} más los tokens \tok{<pad>}, \tok{<mask>}, \tok{<cls>} y
+\tok{<sep>}, con $|\V|=20\,256$; y (5) las secuencias se \textbf{rellenan} con
+\tok{<pad>} hasta largo 64, con peso cero para las predicciones de relleno. Tras
+el preentrenamiento, la palabra ``crane'' recibe vectores \textbf{distintos} en
+``a crane is flying'' (grulla) y ``a crane driver came'' (grúa).
+
+% -----------------------------------------------------------------
+\section{Síntesis, laboratorio y ejercicios}
+
+\subsection{Síntesis}
+
+El NLP moderno sigue el paradigma de \textbf{preentrenar} de forma
+autosupervisada y luego \textbf{ajustar} con supervisión. El ciclo de vida de
+los datos ---recolección, limpieza, anotación, tokenización, representación,
+evaluación y monitoreo--- determina en gran parte la calidad del modelo. Las
+representaciones por conteo (BoW, $n$-gramas, TF-IDF) son simples y fuertes
+para clasificar, pero dispersas, sin orden ni significado. Los embeddings
+estáticos (word2vec, GloVe) son vectores densos que capturan similitud y
+analogías; el muestreo negativo y el softmax jerárquico hacen viable su
+entrenamiento. Las subpalabras (fastText, BPE) resuelven la morfología y las
+palabras fuera del vocabulario. Finalmente, las representaciones contextuales
+asignan un vector a cada token \emph{en su contexto} y son la base de los
+modelos de lenguaje actuales.
+
+\subsection{Laboratorio}
+
+En el laboratorio del capítulo se construye el vocabulario de AG\_NEWS, se
+entrena un clasificador lineal sobre la bolsa de palabras y se compara con
+bigramas y TF-IDF. Se sugiere probar el efecto de reducir
+\texttt{vocab\_size} y de subir \texttt{min\_freq}.
+
+\subsection{Ejercicios}
+
+\begin{enumerate}
+  \item Calcule el coeficiente kappa de Cohen para dos anotadores que
+        coinciden en 80 de 100 ejemplos binarios, si cada uno etiqueta
+        positivo el 50\% de las veces. Interprete el resultado.
+  \item Demuestre que la representación BoW de un documento es la suma de los
+        vectores one-hot de sus tokens y que, en consecuencia, es invariante a
+        permutaciones.
+  \item Verifique que, si una palabra aparece en todos los documentos, su peso
+        TF-IDF (sin suavizado) es cero. ¿Qué ocurre con el IDF suavizado de
+        scikit-learn?
+  \item Derive el gradiente de $\log P(w_o\mid w_c)$ de skip-gram respecto de
+        $\mathbf{u}_o$ y de $\mathbf{u}_j$, $j\neq o$.
+  \item Muestre que en el softmax jerárquico
+        $\sum_{w\in\V}P(w\mid w_c)=1$, usando que $\sigma(x)+\sigma(-x)=1$.
+  \item Aplique a mano las primeras cinco fusiones de BPE al corpus
+        \{\texttt{low\_}$\times5$, \texttt{lower\_}$\times2$,
+        \texttt{newest\_}$\times6$, \texttt{widest\_}$\times3$\}.
+\end{enumerate}

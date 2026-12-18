@@ -1,0 +1,935 @@
+% =================================================================
+% CAPÍTULO 4 — basado en clase_3_4.tex
+% =================================================================
+\chapter{CAPÍTULO 4. ATENCIÓN Y LA ARQUITECTURA TRANSFORMER}
+\label{cap:transformer}
+
+Las redes recurrentes tienen dos problemas de fondo. El primero es el
+\textbf{cuello de botella}: en un modelo seq2seq, toda la secuencia fuente se
+comprime en un estado de tamaño fijo, y el rendimiento cae al aumentar la
+longitud de la entrada. El segundo es la \textbf{secuencialidad}: el paso $t$
+debe esperar al paso $t-1$, de modo que el cálculo no se paraleliza en una GPU.
+La atención de Bahdanau, presentada al final del Capítulo~\ref{cap:seq2seq},
+resuelve el primero. Este capítulo generaliza esa idea al marco de
+\textbf{consultas, claves y valores}, estudia las funciones de puntaje, la
+auto-atención y la atención multi-cabeza, y construye con ellas el
+\textbf{Transformer}~\cite{vaswani2017}, una arquitectura que prescinde por
+completo de la recurrencia y resuelve también el segundo problema. El capítulo
+termina con el Vision Transformer y una introducción al preentrenamiento a gran
+escala. El contenido sigue el capítulo 11 de d2l~\cite{zhang2023} y el capítulo
+3 de Raschka~\cite{raschka2024}.
+
+% -----------------------------------------------------------------
+\section{Atención: consultas, claves y valores}
+
+\subsection{La atención como consulta diferenciable}
+
+Considérese una \textbf{base de datos} de $m$ pares clave--valor,
+$\mathcal{D}=\{(\kv_1,\vv_1),\dots,(\kv_m,\vv_m)\}$, y una \textbf{consulta}
+$\qv$. La atención sobre $\mathcal{D}$ es un promedio de los valores ponderado
+por la afinidad entre la consulta y cada clave:
+\formula{\[
+  \mathrm{Attention}(\qv,\mathcal{D})=\sum_{i=1}^{m}\alpha(\qv,\kv_i)\,\vv_i ,
+\]}
+\noindent donde $\alpha(\qv,\kv_i)\in\R$ son los \textbf{pesos de atención}. La
+operación se llama \emph{attention pooling} y es una selección
+\textbf{diferenciable} sobre un conjunto de tamaño variable
+(Figura~\ref{fig:qkv}).
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1.2cm,y=1cm]
+    \node[smallbox, fill=StanfordRed!15, draw=StanfordRed] (q) at (0,2) {consulta $\qv$};
+    \foreach \i/\y in {1/0.9,2/0.2,3/-0.5,4/-1.2}{
+      \node[smallbox, minimum width=0.9cm] (k\i) at (-0.1,\y-0.7) {$\kv_\i$};
+      \node[smallbox, fill=UCMBlue!15, minimum width=0.9cm] (v\i) at (2.4,\y-0.7) {$\vv_\i$};
+      \draw[thick, mitgray] (k\i)--(v\i);
+    }
+    \draw[arr, StanfordRed] (q.south)--(k1.north) node[midway,left,font=\scriptsize]{$\alpha_1$};
+    \node[font=\scriptsize] at (-0.1,-2.4) {claves};
+    \node[font=\scriptsize] at (2.4,-2.4) {valores};
+  \end{tikzpicture}
+  \caption{Una consulta compara su afinidad con cada clave y recupera una mezcla de los valores.}
+  \label{fig:qkv}
+\end{figure}
+
+Para que los pesos formen una combinación convexa, se aplica \textbf{softmax}
+a una función de puntaje $a(\qv,\kv)$:
+\formula{\[
+  \alpha(\qv,\kv_i)=\frac{\exp\big(a(\qv,\kv_i)\big)}{\sum_{j=1}^{m}\exp\big(a(\qv,\kv_j)\big)},
+  \qquad \alpha_i\ge 0,\ \ \sum_i\alpha_i=1 .
+\]}
+Hay casos especiales instructivos. Si un peso vale 1 y los demás 0, se recupera
+la consulta clásica a una base de datos. Si todos valen $1/m$, se obtiene un
+promedio simple (\emph{average pooling}). Y si los pesos son no negativos, la
+salida está en el cono convexo de los valores. El softmax se prefiere porque es
+diferenciable y sus gradientes no se anulan; la atención no diferenciable
+(selección dura) requeriría aprendizaje por refuerzo. Todos los mecanismos de
+atención populares usan softmax.
+
+\subsection{Un precursor: la regresión de Nadaraya--Watson}
+
+La regresión de Nadaraya--Watson~\cite{nadaraya1964,watson1964}, de 1964, es un
+precursor de la atención. Predice en un punto $x$ como un promedio de las
+salidas observadas, ponderado por un \textbf{núcleo} (\emph{kernel}) $K$:
+\formula{\[
+  f(x)=\sum_{i=1}^{n}\frac{K(x-x_i)}{\sum_{j}K(x-x_j)}\,y_i .
+\]}
+En lenguaje de atención, la \textbf{consulta} es el punto donde se predice, las
+\textbf{claves} son las entradas observadas $x_i$ y los \textbf{valores} son
+las salidas observadas $y_i$. El método no requiere entrenamiento, y para
+clasificación basta tomar como $\vv_i$ el one-hot de $y_i$. La
+Figura~\ref{fig:kernels} muestra tres núcleos habituales.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=9cm, height=5cm, xlabel={$\|\qv-\kv\|$}, ylabel={$\alpha$},
+        legend style={font=\scriptsize, at={(0.98,0.98)}, anchor=north east},
+        domain=-3:3, samples=200, ymin=0, ymax=1.15, tick label style={font=\scriptsize},
+        label style={font=\small}]
+      \addplot[thick, UCMNavy] {exp(-x^2/2)};
+      \addplot[thick, StanfordRed, const plot, samples=400] {abs(x)<=1 ? 1 : 0};
+      \addplot[thick, AccentGreen] {max(0, 1-abs(x))};
+      \legend{Gaussiano, Boxcar, Epanechnikov}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Núcleos de la regresión de Nadaraya--Watson.}
+  \label{fig:kernels}
+\end{figure}
+
+En el experimento de d2l se generan 40 puntos en $[0,5]$ con
+$y_i=2\sin(x_i)+x_i+\epsilon$, $\epsilon\sim\mathcal{N}(0,1)$. Los núcleos
+gaussiano, boxcar y Epanechnikov dan ajustes similares; un núcleo
+\textbf{constante} reduce la predicción a la media global de $y$; y un ancho
+menor produce una curva menos suave, que sigue mejor la variación local. Un
+ancho fijo no es óptimo en todas partes ---la heurística de Silverman propone
+anchos adaptativos---. La limitación de fondo es que la similitud está
+\textbf{fijada a mano}. En aprendizaje profundo se quiere \emph{aprender} las
+representaciones de consultas y claves, de modo que la similitud sea útil para
+la tarea. El paso siguiente es reemplazar $\|\qv-\kv\|$ por una función de
+puntaje parametrizada.
+
+% -----------------------------------------------------------------
+\section{Funciones de puntaje}
+
+\subsection{De la distancia gaussiana al producto punto}
+
+El puntaje gaussiano, expandido, es
+\formula{\[
+  a(\qv,\kv_i)=-\tfrac12\|\qv-\kv_i\|^2
+  =\qv^\top\kv_i-\tfrac12\|\kv_i\|^2-\tfrac12\|\qv\|^2 .
+\]}
+El término $\tfrac12\|\qv\|^2$ es igual para todas las claves y se cancela en
+el softmax. El término $\tfrac12\|\kv_i\|^2$ suele ser casi constante, por
+ejemplo tras una normalización en capas anteriores, y se descarta. Queda el
+\textbf{producto punto} $\qv^\top\kv_i$: la similitud mide alineamiento. Hay dos
+opciones populares: el \textbf{producto punto escalado}, eficiente porque se
+reduce a una multiplicación de matrices, pero que exige que $\qv$ y $\kv$
+tengan la misma dimensión; y la \textbf{atención aditiva}, que admite consultas
+y claves de dimensiones distintas.
+
+\subsection{Producto punto escalado}
+
+El puntaje de producto punto escalado y su forma matricial son
+\formula{\[
+  a(\qv,\kv_i)=\frac{\qv^\top\kv_i}{\sqrt d}
+  \qquad\Longrightarrow\qquad
+  \mathrm{Attention}(\Q,\K,\Vm)=\softmax\!\left(\frac{\Q\K^\top}{\sqrt d}\right)\Vm ,
+\]}
+\noindent con $\Q\in\R^{n\times d}$, $\K\in\R^{m\times d}$, $\Vm\in\R^{m\times v}$
+y salida en $\R^{n\times v}$ (Figura~\ref{fig:sdpa}).
+
+¿Por qué dividir por $\sqrt d$? Si las componentes de $\qv$ y $\kv$ son
+independientes con media 0 y varianza 1, el producto $\qv^\top\kv$ tiene
+varianza $d$. Dividir por $\sqrt d$ devuelve la varianza a 1. Sin este factor,
+para $d$ grande el softmax se satura ---un peso cercano a 1 y los demás a 0--- y
+los gradientes casi se anulan.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1.2cm,y=1cm]
+    \node[smallbox] (Q) at (0,1.6) {$\Q$};
+    \node[smallbox] (K) at (1.6,1.6) {$\K^\top$};
+    \node[box, minimum width=2.6cm] (M) at (0.8,0.5) {$\Q\K^\top$};
+    \node[box, minimum width=2.6cm, fill=UCMBlue!20] (S) at (0.8,-0.5) {$\div\sqrt d$ \,+\, softmax};
+    \node[smallbox] (V) at (2.9,-0.5) {$\Vm$};
+    \node[box, minimum width=2.6cm, fill=AccentGreen!20] (O) at (1.4,-1.7) {salida};
+    \draw[arr] (Q)--(M.north west); \draw[arr] (K)--(M.north east);
+    \draw[arr] (M)--(S); \draw[arr] (S)--(O); \draw[arr] (V)--(O);
+  \end{tikzpicture}
+  \caption{Atención de producto punto escalado.}
+  \label{fig:sdpa}
+\end{figure}
+
+\subsection{Atención aditiva}
+
+Cuando $\qv\in\R^{q}$ y $\kv\in\R^{k}$ tienen dimensiones distintas, se usa el
+puntaje aditivo, ya empleado en el Capítulo~\ref{cap:seq2seq}:
+\formula{\[
+  a(\qv,\kv)=\mathbf{w}_v^\top\tanh\!\big(\mathbf{W}_q\qv+\mathbf{W}_k\kv\big)\in\R ,
+\]}
+\noindent con parámetros aprendibles $\mathbf{W}_q\in\R^{h\times q}$,
+$\mathbf{W}_k\in\R^{h\times k}$ y $\mathbf{w}_v\in\R^{h}$. Equivale a un
+perceptrón con una capa oculta ($\tanh$) aplicado a la concatenación de $\qv$
+y $\kv$, y es el puntaje que usó originalmente Bahdanau.
+
+\subsection{Softmax enmascarado}
+
+En un minilote, las secuencias se rellenan, y esas posiciones no deben recibir
+atención (Figura~\ref{fig:masked-softmax}). Para ello se reciben las longitudes
+válidas, por ejemplo (vector 1-D) o por consulta (matriz 2-D), y las posiciones
+inválidas reciben un puntaje muy negativo, del orden de $-10^{6}$, antes del
+softmax, con lo que su peso resulta nulo. Después del softmax se aplica
+\emph{dropout} y luego se multiplica por $\Vm$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=0.7cm,y=0.7cm]
+    \foreach \r/\n in {0/4,1/2,2/3}{
+      \foreach \c in {0,...,4}{
+        \ifnum\c<\n
+          \fill[UCMBlue!50] (\c,-\r) rectangle ++(0.9,-0.9);
+        \else
+          \fill[mitgray!40] (\c,-\r) rectangle ++(0.9,-0.9);
+        \fi
+      }
+      \node[font=\scriptsize, anchor=east] at (-0.2,-\r-0.45) {ejemplo \the\numexpr\r+1\relax\ (largo \n)};
+    }
+    \node[font=\scriptsize, UCMNavy] at (2.3,-3.4) {azul: atendible \quad gris: relleno};
+  \end{tikzpicture}
+  \caption{Softmax enmascarado: las posiciones de relleno reciben peso cero.}
+  \label{fig:masked-softmax}
+\end{figure}
+
+\begin{lstlisting}[caption={Atención de producto punto escalado con máscara.}, label={lst:sdpa}]
+def masked_softmax(scores, valid_lens):          # scores: (B, Q, K)
+    mask = torch.arange(scores.shape[-1])[None, None, :] \
+           < valid_lens[:, None, None]
+    return torch.softmax(scores.masked_fill(~mask, -1e6), dim=-1)
+
+def attention(Q, K, V, valid_lens=None):
+    d = Q.shape[-1]
+    scores = Q @ K.transpose(1, 2) / math.sqrt(d)  # (B, n, m)
+    weights = masked_softmax(scores, valid_lens)
+    return weights @ V, weights                    # (B, n, v)
+\end{lstlisting}
+
+En el Código~\ref{lst:sdpa}, el operador \texttt{@} sobre tensores
+tridimensionales es una multiplicación de matrices por lote (\emph{bmm}). Todo
+el cálculo es diferenciable y se entrena con retropropagación.
+
+% -----------------------------------------------------------------
+\section{La atención de Bahdanau como consulta}
+
+Con el vocabulario de esta sección, el modelo de Bahdanau del
+Capítulo~\ref{cap:seq2seq} es un caso particular: la \textbf{consulta} es el
+estado previo del decodificador $\mathbf{s}_{t'-1}$, y las \textbf{claves y
+valores} son los estados del codificador $\mathbf{h}_1,\dots,\mathbf{h}_T$:
+\formula{\[
+  \mathbf{c}_{t'}=\sum_{t=1}^{T}\alpha(\mathbf{s}_{t'-1},\mathbf{h}_t)\,\mathbf{h}_t,
+  \qquad
+  \alpha(\mathbf{s},\mathbf{h}_t)=\softmax_t\Big(\mathbf{w}_v^\top\tanh(\mathbf{W}_q\mathbf{s}+\mathbf{W}_k\mathbf{h}_t)\Big).
+\]}
+La Figura~\ref{fig:bahdanau-dinamico} muestra el contexto dinámico al generar la
+tercera palabra de ``el gato se sentó''. Cada $\mathbf{s}_{t'}$ recibe un
+contexto $\mathbf{c}_{t'}$ distinto, mezcla de \emph{todos} los
+$\mathbf{h}_t$ ponderada por su relevancia para el paso actual: ya no hay cuello
+de botella.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=1.0,every node/.append style={transform shape}]
+    \tikzset{
+      cont/.style={draw=black, rounded corners=8pt, thick},
+      hid/.style={draw=black, thick, fill=gray!60, rounded corners=3pt, minimum width=1.1cm, minimum height=0.5cm, font=\scriptsize},
+      inp/.style={draw=black, thick, fill=gray!85, text=white, rounded corners=3pt, minimum width=1.1cm, minimum height=0.5cm, font=\scriptsize},
+      outp/.style={draw=black, thick, fill=gray!20, rounded corners=3pt, minimum width=1.1cm, minimum height=0.5cm, font=\scriptsize},
+      lbl/.style={font=\footnotesize},
+      a/.style={-{Stealth[length=1.8mm]}, thick},
+    }
+    \begin{scope}[on background layer]
+      \draw[cont] (0.1,-0.5) rectangle (6.4,1.65);
+    \end{scope}
+    \node[lbl, anchor=south west] at (0.1,1.65) {Codificador};
+    \foreach \i/\w in {1/{the},2/{cat},3/{sat},4/{down}}{
+      \node[inp] (i\i) at (\i*1.4-0.4,0) {\w};
+      \node[hid] (h\i) at (\i*1.4-0.4,1.05) {$\mathbf{h}_\i$};
+      \draw[a] (i\i)--(h\i);
+    }
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a] (h\i)--(h\j);}
+    \begin{scope}[on background layer]
+      \draw[cont] (4.5,3.3) rectangle (10.9,5.55);
+    \end{scope}
+    \node[lbl, anchor=south west] at (4.5,5.55) {Decodificador};
+    \foreach \i/\w in {1/{el},2/{gato},3/{se},4/{sentó}}{
+      \node[hid] (s\i) at (3.7+\i*1.5,3.75) {$\mathbf{s}_\i$};
+      \node[outp] (o\i) at (3.7+\i*1.5,4.85) {\w};
+      \draw[a] (s\i)--(o\i);
+    }
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a] (s\i)--(s\j);}
+    \node[hid, fill=StanfordRed!15, draw=StanfordRed] at (s3) {$\mathbf{s}_3$};
+    \node[draw=AccentGreen, fill=AccentGreen!20, rounded corners=3pt, thick, font=\scriptsize, minimum height=0.5cm] (c) at (8.2,2.55) {$\mathbf{c}_3=\sum_t\alpha_{3t}\mathbf{h}_t$};
+    \foreach \i/\w in {1/0.1,2/0.6,3/0.2,4/0.1}{
+      \draw[-{Stealth[length=1.5mm]}, StanfordRed, line width={\w*3pt}, opacity=0.8] (h\i.north) -- (c.south west);
+    }
+    \draw[a, AccentGreen] (c.north) -- (s3.south);
+    \draw[a, StanfordRed, dashed] (s2.south) |- (c.west) node[pos=0.25, left, font=\scriptsize, text=StanfordRed] {consulta $\mathbf{s}_2$};
+    \node[font=\scriptsize, StanfordRed, anchor=east] at (4.0,3.0) {pesos $\alpha_{3t}$ (softmax)};
+  \end{tikzpicture}
+  \caption{Seq2seq con atención: el contexto del paso 3 mezcla todos los estados del codificador.}
+  \label{fig:bahdanau-dinamico}
+\end{figure}
+
+La implementación de d2l usa un codificador recurrente que entrega los estados
+de todos los pasos, atención aditiva con el estado previo del decodificador como
+consulta, y un decodificador que concatena el embedding del token previo con el
+contexto antes de una GRU y una capa densa. Las longitudes válidas de la fuente
+enmascaran el relleno. En el ejemplo inglés--francés de d2l se usan lotes de
+128, embeddings y estados de dimensión 256, dos capas, \emph{dropout} de 0.2,
+tasa de aprendizaje 0.005, 30 épocas y recorte de gradiente 1, con evaluación
+por BLEU. Los mapas de calor de los pesos muestran qué palabras fuente se miran
+al generar cada palabra objetivo: un \textbf{alineamiento} aprendido sin
+supervisión, como se observó en la Figura~\ref{fig:pesos-atencion}.
+
+% -----------------------------------------------------------------
+\section{Auto-atención}
+
+\subsection{Auto-atención simple, sin pesos entrenables}
+
+En la \textbf{auto-atención}, cada token $\mathbf{x}_i$ de una secuencia se
+reemplaza por un \textbf{vector de contexto} $\mathbf{z}_i$, una mezcla de
+\emph{todos} los tokens de la misma secuencia. En su forma más simple, los
+puntajes son productos punto entre los propios embeddings:
+\formula{\[
+  \omega_{ij}=\mathbf{x}_i^\top\mathbf{x}_j
+  \ \Rightarrow\
+  \alpha_{ij}=\frac{e^{\omega_{ij}}}{\sum_{l}e^{\omega_{il}}}
+  \ \Rightarrow\
+  \mathbf{z}_i=\sum_{j=1}^{n}\alpha_{ij}\mathbf{x}_j
+  \qquad\Longleftrightarrow\qquad
+  \mathbf{Z}=\softmax(\mathbf{X}\mathbf{X}^\top)\,\mathbf{X}.
+\]}
+El ejemplo del laboratorio usa la oración \emph{Your journey starts with one
+step} con embeddings de tres dimensiones. Para la consulta \texttt{journey}, la
+Tabla~\ref{tab:selfattn-simple} muestra los puntajes y los pesos; el vector de
+contexto resultante es $\mathbf{z}_2=(0.442,\ 0.652,\ 0.568)$.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Puntajes y pesos de auto-atención simple para la consulta \texttt{journey}.}
+  \label{tab:selfattn-simple}
+  \begin{tabular}{lcccccc}
+    \toprule
+    & Your & journey & starts & with & one & step\\
+    \midrule
+    $\omega_{2j}$ & 0.954 & 1.495 & 1.475 & 0.843 & 0.707 & 1.087\\
+    $\alpha_{2j}$ & 0.139 & 0.238 & 0.233 & 0.124 & 0.108 & 0.158\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Esta versión tiene dos limitaciones. No hay nada que aprender: la similitud
+depende solo de los embeddings de entrada. Y cada token tiende a atenderse mucho
+a sí mismo, porque $\mathbf{x}\cdot\mathbf{x}$ suele ser el mayor producto punto.
+
+\subsection{Auto-atención con pesos entrenables}
+
+Tres proyecciones aprendibles asignan a cada token los roles de
+\textbf{consulta}, \textbf{clave} y \textbf{valor}:
+\formula{\[
+  \mathbf{Q}=\mathbf{X}\mathbf{W}_q,\quad \mathbf{K}=\mathbf{X}\mathbf{W}_k,\quad \mathbf{V}=\mathbf{X}\mathbf{W}_v,
+  \qquad
+  \mathbf{Z}=\softmax\!\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d_k}}\right)\mathbf{V},
+\]}
+\noindent con $\mathbf{X}\in\R^{n\times d_\text{in}}$ y
+$\mathbf{W}_{q},\mathbf{W}_{k},\mathbf{W}_{v}\in\R^{d_\text{in}\times d_\text{out}}$.
+En el laboratorio, la clase \texttt{SelfAttention\_v1} declara las matrices como
+\texttt{nn.Parameter(torch.rand(...))}, mientras que
+\texttt{SelfAttention\_v2} usa \texttt{nn.Linear}, con sesgo opcional y
+\textbf{mejor inicialización}; esta última es la forma estándar
+(Código~\ref{lst:selfattn}). El factor $1/\sqrt{d_k}$ evita que el softmax se
+sature.
+
+\begin{lstlisting}[caption={Paso hacia adelante de la auto-atención con pesos entrenables.}, label={lst:selfattn}]
+def forward(self, x):          # x: (n, d_in)
+    keys = self.W_key(x)
+    queries = self.W_query(x)
+    values = self.W_value(x)
+
+    attn_scores = queries @ keys.T
+    attn_weights = torch.softmax(attn_scores / keys.shape[-1]**0.5, dim=-1)
+    return attn_weights @ values   # (n, d_out)
+\end{lstlisting}
+
+\subsection{Propiedades de la auto-atención}
+
+En general, en la auto-atención las consultas, claves y valores provienen de
+\textbf{la misma} secuencia $\mathbf{x}_1,\dots,\mathbf{x}_n$:
+\[
+  \mathbf{y}_i=f\big(\mathbf{x}_i,\ (\mathbf{x}_1,\mathbf{x}_1),\dots,(\mathbf{x}_n,\mathbf{x}_n)\big)\in\R^d .
+\]
+Cada token construye su representación \emph{mirando directamente a todos los
+demás}. La Tabla~\ref{tab:complejidad} compara la auto-atención con las redes
+convolucionales y recurrentes. La auto-atención permite paralelismo total en
+GPU y pone a cualquier par de tokens a un solo paso de distancia, lo que
+facilita aprender dependencias largas. A cambio, su costo es
+\textbf{cuadrático} en la longitud $n$, en tiempo y memoria, y \textbf{no tiene
+noción de orden}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Comparación de CNN (núcleo de tamaño $k$), RNN y auto-atención.}
+  \label{tab:complejidad}
+  \begin{tabular}{lccc}
+    \toprule
+    & Complejidad por capa & Operaciones secuenciales & Largo máximo de camino\\
+    \midrule
+    CNN & $\mathcal{O}(k\,n\,d^2)$ & $\mathcal{O}(1)$ & $\mathcal{O}(n/k)$\\
+    RNN & $\mathcal{O}(n\,d^2)$ & $\mathcal{O}(n)$ & $\mathcal{O}(n)$\\
+    Auto-atención & $\mathcal{O}(n^2\,d)$ & $\mathcal{O}(1)$ & $\mathcal{O}(1)$\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Atención causal}
+
+Un modelo \textbf{autorregresivo}, como el decodificador de un Transformer o
+GPT, no puede mirar el futuro: el token $t$ solo puede atender a los tokens
+$\le t$. Se logra sumando una máscara antes del softmax:
+\formula{\[
+  \mathbf{Z}=\softmax\!\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d_k}}+\mathbf{M}\right)\mathbf{V},
+  \qquad
+  M_{ij}=\begin{cases}0 & j\le i,\\ -\infty & j>i.\end{cases}
+\]}
+Hay dos formas de implementarla. La ingenua aplica el softmax, multiplica por
+una máscara triangular y \textbf{renormaliza} cada fila. La eficiente pone
+$-\infty$ en las posiciones futuras y \emph{luego} aplica el softmax; como
+$e^{-\infty}=0$, las filas ya salen normalizadas en un solo paso. Ambas dan el
+mismo resultado. En el Código~\ref{lst:causal}, \texttt{triu(..., diagonal=1)}
+marca el triángulo \emph{superior estricto}, es decir, las posiciones futuras
+(Figura~\ref{fig:causal}).
+
+\begin{lstlisting}[caption={Máscara causal antes del softmax.}, label={lst:causal}]
+mask = torch.triu(torch.ones(T, T), diagonal=1)
+scores = scores.masked_fill(mask.bool(), -torch.inf)
+weights = torch.softmax(scores / d_k**0.5, dim=-1)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=0.7cm,y=0.7cm]
+    \foreach \r in {0,...,4}{
+      \foreach \c in {0,...,4}{
+        \ifnum\c>\r
+          \fill[mitgray!40] (\c,-\r) rectangle ++(0.9,-0.9);
+        \else
+          \fill[UCMBlue!55] (\c,-\r) rectangle ++(0.9,-0.9);
+        \fi
+      }
+      \node[font=\scriptsize, anchor=east] at (-0.1,-\r-0.45) {$t=\the\numexpr\r+1\relax$};
+    }
+    \node[font=\scriptsize] at (2.4,-5.4) {claves $1,\dots,5$};
+    \node[font=\scriptsize, UCMNavy] at (2.4,-6.0) {azul: permitido \quad gris: enmascarado};
+  \end{tikzpicture}
+  \caption{Máscara causal: cada consulta (fila) atiende solo a las claves anteriores o iguales.}
+  \label{fig:causal}
+\end{figure}
+
+Durante el entrenamiento se procesa toda la secuencia objetivo en paralelo
+(\emph{teacher forcing}) con la máscara triangular, lo que equivale a usar una
+longitud válida igual a $t$ para la consulta $t$. En predicción se generan los
+tokens uno a uno, reutilizando las representaciones ya calculadas (una caché).
+
+\subsection{\emph{Dropout} de atención y la clase \texttt{CausalAttention}}
+
+Después del softmax, durante el \textbf{entrenamiento}, cada peso se anula con
+probabilidad $p$ y los restantes se reescalan por $1/(1-p)$; en evaluación el
+\emph{dropout} se desactiva. La clase \texttt{CausalAttention} del laboratorio
+combina todo lo anterior (Figura~\ref{fig:causal-pipeline}): proyecciones
+\texttt{nn.Linear} para $\mathbf{W}_q$, $\mathbf{W}_k$ y $\mathbf{W}_v$;
+productos por lote con \texttt{queries @ keys.transpose(1, 2)}; y una máscara
+registrada con \texttt{register\_buffer}, que viaja a la GPU con el modelo pero
+no es un parámetro entrenable.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \node[smallbox] (x) at (0,0) {$\mathbf{X}$};
+    \node[smallbox, fill=UCMBlue!20] (qkv) at (1.9,0) {$\mathbf{Q},\mathbf{K},\mathbf{V}$};
+    \node[smallbox, fill=UCMBlue!20] (s) at (4.2,0) {$\mathbf{Q}\mathbf{K}^\top/\sqrt{d_k}$};
+    \node[smallbox, fill=StanfordRed!15, draw=StanfordRed] (m) at (6.6,0) {máscara $-\infty$};
+    \node[smallbox, fill=UCMBlue!20] (sm) at (8.6,0) {softmax};
+    \node[smallbox, fill=mitgray!25] (d) at (10.3,0) {dropout};
+    \node[smallbox, fill=AccentGreen!20] (z) at (11.9,0) {$\cdot\,\mathbf{V}$};
+    \foreach \a/\b in {x/qkv,qkv/s,s/m,m/sm,sm/d,d/z}{\draw[arr] (\a)--(\b);}
+  \end{tikzpicture}}
+  \caption{Etapas de la atención causal con \emph{dropout}.}
+  \label{fig:causal-pipeline}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{Atención multi-cabeza}
+
+\subsection{Definición}
+
+En lugar de una sola atención, varias \emph{cabezas} atienden en paralelo a
+subespacios aprendidos distintos, que pueden especializarse en relaciones
+sintácticas, de largo alcance, etc. (Figura~\ref{fig:mha}). Cada cabeza
+proyecta la consulta, las claves y los valores con sus propias matrices, y las
+salidas se concatenan y se proyectan:
+\formula{\[
+  \mathbf{h}_i=f\big(\mathbf{W}^{(q)}_i\qv,\ \mathbf{W}^{(k)}_i\kv,\ \mathbf{W}^{(v)}_i\vv\big)\in\R^{p_v},\quad i=1,\dots,h,
+\]
+\[
+  \mathrm{MHA}(\qv,\kv,\vv)=\mathbf{W}_o\begin{bmatrix}\mathbf{h}_1\\ \vdots\\ \mathbf{h}_h\end{bmatrix}\in\R^{p_o},
+  \qquad \mathbf{W}_o\in\R^{p_o\times h p_v}.
+\]}
+La función $f$ es la atención de producto punto escalado. Para controlar el
+costo se elige $p_q=p_k=p_v=p_o/h$; así, el costo total es similar al de una
+sola cabeza de dimensión completa. En el laboratorio, $p_o$ corresponde a
+\texttt{d\_out}, $p_v$ a \texttt{head\_dim} $=$ \texttt{d\_out}$/h$, y
+$\mathbf{W}_o$ a \texttt{out\_proj}.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1.2cm,y=1cm]
+    \node[smallbox] (in) at (0,0) {$\Q,\K,\Vm$};
+    \foreach \i/\y in {1/1.1,2/0.4,3/-0.3}{
+      \node[smallbox, fill=UCMBlue!20] (a\i) at (2.1,\y-0.4) {atención \i};
+      \draw[arr] (in.east)--(a\i.west);
+    }
+    \node[smallbox, fill=AccentGreen!20] (cat) at (4.2,-0.4) {concatenar};
+    \node[smallbox] (o) at (5.8,-0.4) {$\mathbf{W}_o$};
+    \foreach \i in {1,2,3}{\draw[arr] (a\i.east)--(cat.west);}
+    \draw[arr] (cat)--(o);
+  \end{tikzpicture}
+  \caption{Atención multi-cabeza.}
+  \label{fig:mha}
+\end{figure}
+
+\subsection{De la versión ingenua a la eficiente}
+
+La versión ingenua, \texttt{MultiHeadAttentionWrapper}, guarda $h$ instancias
+de \texttt{CausalAttention} en una \texttt{ModuleList}, las recorre con un
+\textbf{bucle} y concatena sus salidas; la GPU queda subutilizada y la salida
+mide $h\cdot$\texttt{d\_out}. La versión eficiente, \texttt{MultiHeadAttention},
+usa \textbf{una} proyección grande de tamaño \texttt{d\_out} y la \emph{divide}
+en $h$ cabezas con \texttt{view}, de modo que todas se calculan en un único
+producto matricial por lote, con \texttt{head\_dim = d\_out // num\_heads}. La
+Figura~\ref{fig:mha-formas} sigue las formas de los tensores. Tras multiplicar
+los pesos por $\mathbf{V}$, el camino se recorre al revés:
+$(b,h,T,d_h)\xrightarrow{\texttt{transpose}}(b,T,h,d_h)\xrightarrow{\texttt{view}}(b,T,d_\text{out})$,
+y finalmente se aplica $\mathbf{W}_o$.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[x=1cm,y=1cm]
+    \node[smallbox] (a) at (0,0) {$(b,\,T,\,d_\text{out})$};
+    \node[smallbox, fill=UCMBlue!20] (b) at (4,0) {$(b,\,T,\,h,\,d_h)$};
+    \node[smallbox, fill=UCMBlue!20] (c) at (8,0) {$(b,\,h,\,T,\,d_h)$};
+    \node[smallbox, fill=AccentGreen!20] (d) at (12,0) {$(b,\,h,\,T,\,T)$};
+    \draw[arr] (a)--(b) node[midway,above,font=\scriptsize]{\texttt{view}};
+    \draw[arr] (b)--(c) node[midway,above,font=\scriptsize]{\texttt{transpose(1,2)}};
+    \draw[arr] (c)--(d) node[midway,above,font=\scriptsize]{$\mathbf{Q}\mathbf{K}^\top$ por cabeza};
+  \end{tikzpicture}}
+  \caption{Formas de los tensores en la atención multi-cabeza eficiente.}
+  \label{fig:mha-formas}
+\end{figure}
+
+\begin{lstlisting}[caption={Atención multi-cabeza causal (versión del laboratorio).}, label={lst:mha}]
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_in, d_out, context_length, dropout, num_heads,
+                 qkv_bias=False):
+        super().__init__()
+        assert d_out % num_heads == 0
+        self.d_out, self.num_heads = d_out, num_heads
+        self.head_dim = d_out // num_heads
+        self.W_query = nn.Linear(d_in, d_out, bias=qkv_bias)  # idem W_key, W_value
+        self.out_proj = nn.Linear(d_out, d_out)               # W_o
+        self.dropout = nn.Dropout(dropout)
+        self.register_buffer("mask",
+            torch.triu(torch.ones(context_length, context_length), 1))
+
+    def forward(self, x):
+        b, T, _ = x.shape
+        q = self.W_query(x).view(b, T, self.num_heads, self.head_dim) \
+                           .transpose(1, 2)
+        k = ...  # igual con W_key;  v = ...  # igual con W_value
+        #          -> (b, heads, T, head_dim)
+        scores = q @ k.transpose(2, 3)                        # (b, heads, T, T)
+        scores.masked_fill_(self.mask.bool()[:T, :T], -torch.inf)
+        w = self.dropout(torch.softmax(scores / k.shape[-1]**0.5, dim=-1))
+        z = (w @ v).transpose(1, 2).contiguous().view(b, T, self.d_out)
+        return self.out_proj(z)
+\end{lstlisting}
+
+% -----------------------------------------------------------------
+\section{Codificación posicional}
+
+\subsection{La auto-atención no conoce el orden}
+
+Sin máscara causal, permutar los tokens de entrada solo \textbf{permuta la
+salida}. Si $\boldsymbol{\Pi}$ es una matriz de permutación,
+\formula{\[
+  \softmax\!\Big(\tfrac{(\boldsymbol\Pi\mathbf{Q})(\boldsymbol\Pi\mathbf{K})^\top}{\sqrt d}\Big)\boldsymbol\Pi\mathbf{V}
+  =\boldsymbol\Pi\,\softmax\!\Big(\tfrac{\mathbf{Q}\mathbf{K}^\top}{\sqrt d}\Big)\boldsymbol\Pi^\top\boldsymbol\Pi\mathbf{V}
+  =\boldsymbol\Pi\,\mathrm{SA}(\mathbf{X}).
+\]}
+En consecuencia, ``el perro mordió al hombre'' y ``el hombre mordió al perro''
+producen los mismos vectores, solo reordenados: el modelo \textbf{no distingue}
+el orden. La solución es sumar una codificación posicional $\mathbf{P}$. Con
+ella, $\mathrm{SA}(\boldsymbol\Pi\mathbf{X}+\mathbf{P})\neq\boldsymbol\Pi\,\mathrm{SA}(\mathbf{X}+\mathbf{P})$,
+porque al reordenar cada token recibe la posición de su \emph{nuevo} lugar.
+
+\subsection{Codificación sinusoidal}
+
+El Transformer original suma a la entrada una matriz $\mathbf{P}\in\R^{n\times d}$
+definida por funciones seno y coseno de frecuencias decrecientes:
+\formula{\[
+  p_{i,2j}=\sin\!\left(\frac{i}{10000^{2j/d}}\right),\qquad
+  p_{i,2j+1}=\cos\!\left(\frac{i}{10000^{2j/d}}\right).
+\]}
+La Figura~\ref{fig:posenc} muestra cuatro columnas para $d=32$. La codificación
+tiene una propiedad útil. Con $\omega_j=10000^{-2j/d}$, un giro fijo que
+depende solo del desfase $\delta$ lleva la posición $i$ a la posición
+$i+\delta$:
+\[
+  \begin{bmatrix}\cos\delta\omega_j & \sin\delta\omega_j\\ -\sin\delta\omega_j & \cos\delta\omega_j\end{bmatrix}
+  \begin{bmatrix}p_{i,2j}\\ p_{i,2j+1}\end{bmatrix}=
+  \begin{bmatrix}p_{i+\delta,2j}\\ p_{i+\delta,2j+1}\end{bmatrix}.
+\]
+Así, el modelo puede aprender a atender según la \textbf{posición relativa}.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=10cm, height=5cm, xlabel={posición $i$}, domain=0:60, samples=200,
+        legend style={font=\scriptsize, at={(0.98,0.02)}, anchor=south east},
+        tick label style={font=\scriptsize}, label style={font=\small}, ymin=-1.3, ymax=1.3]
+      \addplot[thick, UCMNavy] {sin(deg(x))};
+      \addplot[thick, StanfordRed] {sin(deg(x*0.5623))};
+      \addplot[thick, AccentGreen] {sin(deg(x*0.3162))};
+      \addplot[thick, orange] {sin(deg(x*0.1778))};
+      \legend{$j=0$,$j=1$,$j=2$,$j=3$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Columnas $\sin$ de la codificación posicional con $d=32$: la frecuencia decrece con $j$.}
+  \label{fig:posenc}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{El Transformer}
+
+\subsection{La arquitectura}
+
+El Transformer~\cite{vaswani2017}, presentado en el artículo \emph{Attention is
+all you need}, es un modelo codificador--decodificador construido \textbf{solo
+con atención y capas feed-forward}, sin convolución ni recurrencia
+(Figura~\ref{fig:transformer}). El codificador apila $N$ bloques de
+auto-atención multi-cabeza y red feed-forward posicional, cada uno seguido de
+una suma residual y una normalización (\emph{Add \& Norm}). El decodificador
+apila $N$ bloques con tres subcapas: auto-atención enmascarada, atención
+codificador--decodificador y red feed-forward. La salida del codificador,
+$\mathbf{H}$, actúa como claves y valores en la atención
+codificador--decodificador, y una capa lineal con softmax produce la
+distribución del siguiente token.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm, scale=1.0, transform shape]
+    \node[draw=UCMNavy, dashed, rounded corners, minimum width=4.2cm, minimum height=4.4cm] at (0,1.1) {};
+    \node[font=\scriptsize\bfseries, UCMNavy] at (0,3.0) {Codificador ($N\times$)};
+    \node[box, fill=UCMBlue!20] (ea) at (0,1.9) {Auto-atención multi-cabeza};
+    \node[box, fill=mitgray!25] (en1) at (0,1.2) {Add \& Norm};
+    \node[box, fill=UCMBlue!20] (ef) at (0,0.5) {FFN posicional};
+    \node[box, fill=mitgray!25] (en2) at (0,-0.2) {Add \& Norm};
+    \draw[arr] (ea)--(en1); \draw[arr] (en1)--(ef); \draw[arr] (ef)--(en2);
+    \node[box, fill=AccentGreen!20] (ee) at (0,-1.4) {Embedding + $\mathbf{P}$};
+    \draw[arr] (ee)--(en2);
+    \node[font=\scriptsize] at (0,-2.1) {fuente};
+    \node[draw=UCMNavy, dashed, rounded corners, minimum width=4.2cm, minimum height=5.8cm] at (6,1.8) {};
+    \node[font=\scriptsize\bfseries, UCMNavy] at (6,4.1) {Decodificador ($N\times$)};
+    \node[box, fill=UCMBlue!20] (da) at (6,3.2) {Auto-atención enmascarada};
+    \node[box, fill=mitgray!25] (dn1) at (6,2.5) {Add \& Norm};
+    \node[box, fill=UCMBlue!20] (dc) at (6,1.8) {Atención codif.--decodif.};
+    \node[box, fill=mitgray!25] (dn2) at (6,1.1) {Add \& Norm};
+    \node[box, fill=UCMBlue!20] (df) at (6,0.4) {FFN posicional};
+    \node[box, fill=mitgray!25] (dn3) at (6,-0.3) {Add \& Norm};
+    \draw[arr] (da)--(dn1); \draw[arr] (dn1)--(dc); \draw[arr] (dc)--(dn2);
+    \draw[arr] (dn2)--(df); \draw[arr] (df)--(dn3);
+    \node[box, fill=AccentGreen!20] (de) at (6,-1.4) {Embedding + $\mathbf{P}$};
+    \draw[arr] (de)--(dn3);
+    \node[font=\scriptsize] at (6,-2.1) {objetivo desplazado};
+    \draw[arr, StanfordRed] (en2.east) -- ++(1.2,0) |- (dc.west) node[pos=0.2, right, font=\scriptsize, StanfordRed]{$\mathbf{H}$ (claves, valores)};
+    \node[box, fill=StanfordRed!15, minimum width=2cm] (out) at (9.6,1.2) {Lineal + softmax};
+    \draw[arr] (dn3.east) -| (out.south);
+    \node[font=\scriptsize] at (9.6,2.1) {$P(y_{t'}\mid\cdots)$};
+    \draw[arr] (out)--(9.6,2.0);
+  \end{tikzpicture}
+  \caption{La arquitectura Transformer. Las flechas de abajo hacia arriba indican el flujo dentro de cada bloque.}
+  \label{fig:transformer}
+\end{figure}
+
+\subsection{Bloques del codificador y del decodificador}
+
+El bloque del codificador aplica dos subcapas con residual y normalización:
+\[
+  \mathbf{Z}=\mathrm{LN}\big(\mathbf{X}+\mathrm{Drop}(\mathrm{MHA}(\mathbf{X},\mathbf{X},\mathbf{X}))\big),\qquad
+  \mathbf{Y}=\mathrm{LN}\big(\mathbf{Z}+\mathrm{Drop}(\mathrm{FFN}(\mathbf{Z}))\big).
+\]
+El bloque del decodificador agrega la atención sobre la salida $\mathbf{H}$ del
+codificador:
+\[
+  \begin{aligned}
+    \mathbf{Z}_1 & =\mathrm{LN}\big(\mathbf{X}+\mathrm{Drop}(\mathrm{MHA}_{\text{enmasc.}}(\mathbf{X},\mathbf{X},\mathbf{X}))\big),\\
+    \mathbf{Z}_2 & =\mathrm{LN}\big(\mathbf{Z}_1+\mathrm{Drop}(\mathrm{MHA}(\mathbf{Z}_1,\mathbf{H},\mathbf{H}))\big),\\
+    \mathbf{Z}_3 & =\mathrm{LN}\big(\mathbf{Z}_2+\mathrm{Drop}(\mathrm{FFN}(\mathbf{Z}_2))\big).
+  \end{aligned}
+\]
+Cada subcapa entrega dimensión $d$ para poder sumar el residual, de modo que el
+bloque \textbf{no cambia la forma} del tensor. Los embeddings se multiplican por
+$\sqrt d$ antes de sumar $\mathbf{P}$, cuyos valores están en $[-1,1]$, para que
+la posición no domine la señal del token.
+
+\subsection{Red feed-forward posicional, residuales y normalización de capa}
+
+La \textbf{red feed-forward posicional} aplica el \textbf{mismo} perceptrón de
+dos capas a cada posición por separado:
+\[
+  \mathrm{FFN}(\mathbf{x})=\max(0,\mathbf{x}\mathbf{W}_1+\mathbf{b}_1)\mathbf{W}_2+\mathbf{b}_2 .
+\]
+Entradas idénticas en posiciones distintas dan salidas idénticas; la mezcla
+entre posiciones la realiza únicamente la atención. La \textbf{conexión
+residual}, $\mathbf{x}+\text{subcapa}(\mathbf{x})$, facilita el flujo de
+gradientes en pilas profundas. La \textbf{normalización de capa} normaliza
+sobre las \emph{características} de cada ejemplo; la normalización por lote, que
+normaliza sobre el lote, es inestable con secuencias de largo variable, por lo
+que se prefiere la primera.
+
+\subsection{Los tres tipos de atención}
+
+La Tabla~\ref{tab:tres-atenciones} resume las tres capas de atención del
+Transformer. En el ejemplo inglés--francés de d2l se usan dos bloques de
+codificador y dos de decodificador, cuatro cabezas, dimensión 256,
+\emph{dropout} de 0.2, tasa de aprendizaje 0.001, 30 épocas y recorte de
+gradiente 1. Los mapas de la atención codificador--decodificador muestran el
+alineamiento entre objetivo y fuente. En la práctica, muchos modelos usan solo el
+codificador (BERT) o solo el decodificador (GPT), como se verá en la
+Sección~\ref{sec:familias}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Las tres capas de atención del Transformer.}
+  \label{tab:tres-atenciones}
+  \begin{tabular}{@{}>{\raggedright}p{4.0cm}>{\raggedright}p{2.4cm}>{\raggedright}p{2.8cm}>{\raggedright\arraybackslash}p{2.8cm}@{}}
+    \toprule
+    Capa & Consultas & Claves / valores & Máscara\\
+    \midrule
+    Auto-atención del codificador & codificador & codificador & relleno\\
+    Auto-atención del decodificador & decodificador & decodificador & causal + relleno\\
+    Atención codificador--decodificador & decodificador & salida del codificador $\mathbf{H}$ & relleno de la fuente\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------
+\section{Transformers para visión}
+
+\subsection{Vision Transformer}
+
+El Vision Transformer (ViT)~\cite{dosovitskiy2021} trata una imagen como una
+\textbf{secuencia de parches}, del mismo modo que un texto es una secuencia de
+tokens (Figura~\ref{fig:vit}). El procedimiento es el siguiente:
+
+\begin{enumerate}
+  \item Una imagen de $h\times w\times c$ se divide en parches de $p\times p$,
+        con lo que se obtienen $m=hw/p^2$ parches.
+  \item Cada parche aplanado, de dimensión $cp^2$, se proyecta linealmente a
+        $\R^d$; esto equivale a una convolución con núcleo y paso iguales a $p$.
+  \item Se antepone un token \texttt{<cls>} y se suman embeddings posicionales
+        aprendibles:
+        $\mathbf{Z}_0=[\mathbf{x}_{\text{cls}};\mathbf{X}_p\mathbf{E}]+\mathbf{E}_{\text{pos}}$.
+  \item La secuencia pasa por una pila de bloques de codificador Transformer.
+  \item Una cabeza de clasificación opera sobre la salida de \texttt{<cls>}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=0.75cm,y=0.75cm]
+    \draw[thick, UCMNavy] (0,0) rectangle (3,3);
+    \foreach \i in {1,2}{\draw[UCMNavy] (\i,0)--(\i,3); \draw[UCMNavy] (0,\i)--(3,\i);}
+    \foreach \i in {0,...,8}{
+      \pgfmathsetmacro{\x}{4.5+\i*0.55}
+      \fill[UCMBlue!40] (\x,0.8) rectangle ++(0.45,0.9);
+    }
+    \fill[StanfordRed!50] (4,0.8) rectangle ++(0.45,0.9);
+    \node[font=\scriptsize] at (4.2,0.4) {cls};
+    \draw[arr] (3.2,1.5)--(3.9,1.5);
+    \node[box, minimum width=5.2cm, fill=UCMBlue!20] (t) at (7.3,3.0) {Bloques Transformer ($\times L$)};
+    \draw[arr] (7.3,1.8)--(t.south);
+    \node[box, minimum width=2cm, fill=AccentGreen!20] (c) at (7.3,4.6) {MLP $\to$ clase};
+    \draw[arr] (t.north)--(c.south);
+  \end{tikzpicture}
+  \caption{Vision Transformer: la imagen se divide en parches que se tratan como tokens.}
+  \label{fig:vit}
+\end{figure}
+
+\subsection{Detalles y lecciones}
+
+ViT usa bloques \textbf{pre-norm}, con la normalización \emph{antes} de cada
+subcapa, que entrenan mejor que los post-norm:
+\[
+  \mathbf{Z}'=\mathbf{Z}+\mathrm{MSA}(\mathrm{LN}(\mathbf{Z})),\qquad
+  \mathbf{Z}''=\mathbf{Z}'+\mathrm{MLP}(\mathrm{LN}(\mathbf{Z}')),
+\]
+y su MLP usa la activación GELU. En el ejemplo de d2l con Fashion-MNIST, una
+imagen de $96\times96$ con parches de 16 produce $m=36$ parches; el modelo tiene
+8 cabezas, 2 bloques y 512 unidades ocultas.
+
+La lección principal tiene que ver con el \textbf{sesgo inductivo}. En
+conjuntos pequeños o medianos, ViT \textbf{no supera} a una ResNet: le faltan la
+localidad y la invarianza a traslaciones de la convolución. Con modelos y
+conjuntos mucho más grandes, de cientos de millones de imágenes, ViT supera
+claramente a las ResNet. Su costo es cuadrático en el número de parches; las
+variantes DeiT (más eficiente en datos) y Swin (ventanas desplazadas) abordan
+estas limitaciones.
+
+% -----------------------------------------------------------------
+\section{Preentrenamiento a gran escala}\label{sec:familias}
+
+\subsection{Tres familias de Transformers preentrenados}
+
+La idea común a los grandes modelos actuales es preentrenar con texto sin
+etiquetas, mediante autosupervisión, y luego \textbf{adaptar} el modelo a tareas
+específicas, sea con ajuste fino o, en modelos muy grandes, solo con
+instrucciones (\emph{prompting}). Según la parte del Transformer que usan, se
+distinguen tres familias (Tabla~\ref{tab:familias}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Tres familias de Transformers preentrenados.}
+  \label{tab:familias}
+  \begin{tabular}{@{}>{\raggedright}p{2.6cm}>{\raggedright}p{3.0cm}>{\raggedright}p{3.4cm}>{\raggedright\arraybackslash}p{3.6cm}@{}}
+    \toprule
+    & \textbf{Solo codificador} & \textbf{Codificador--decodificador} & \textbf{Solo decodificador}\\
+    \midrule
+    Ejemplo & BERT & T5 & GPT, GPT-2, GPT-3\\
+    Atención & bidireccional & bidireccional + causal & causal\\
+    Preentrenamiento & lenguaje enmascarado (MLM) & corrupción de tramos & modelado de lenguaje autorregresivo\\
+    Uso típico & clasificación, etiquetado & texto a texto (traducción, resumen) & generación, aprendizaje en contexto\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Objetivos de preentrenamiento}
+
+\textbf{BERT}~\cite{devlin2019} reemplaza tokens al azar por \texttt{<mask>} y
+los predice con entropía cruzada usando el contexto a ambos lados: en
+``I \texttt{<mask>} this red car'', el modelo debe predecir \emph{love}. Para el
+ajuste fino se agrega una capa nueva sobre \texttt{<cls>}, que se entrena junto
+con los parámetros preentrenados. \textbf{T5}~\cite{raffel2020} enmascara tramos
+consecutivos, cada uno reemplazado por un token centinela, y el decodificador
+los reconstruye: la entrada ``I \texttt{<X>} this \texttt{<Y>}'' tiene como
+salida ``\texttt{<X>} love \texttt{<Y>} red car \texttt{<Z>}''. En T5 toda
+tarea es de texto a texto, sin capas específicas. \textbf{GPT}~\cite{radford2018}
+usa como objetivo la entrada desplazada un token, con atención causal:
+\[
+  \max_\theta \sum_t \log p_\theta(x_t\mid x_{<t}).
+\]
+GPT-2~\cite{radford2019}, con 1\,500 millones de parámetros, ejecuta tareas sin
+actualizar sus pesos, y GPT-3~\cite{brown2020} resuelve tareas en modalidad
+\emph{zero-shot}, \emph{one-shot} y \emph{few-shot} a partir de ejemplos dados
+en el contexto. El Capítulo~\ref{cap:preentrenamiento} desarrolla BERT y GPT en
+detalle.
+
+\subsection{Leyes de escalamiento}
+
+Kaplan et al.~\cite{kaplan2020} mostraron que el desempeño de los modelos de
+lenguaje sigue una \textbf{ley de potencias} en el tamaño del modelo, el tamaño
+del conjunto de datos y el cómputo: en escala log--log, la pérdida decrece
+aproximadamente en línea recta (Figura~\ref{fig:escalamiento}). Además, los
+modelos más grandes son más \textbf{eficientes en muestras}, y con la escala
+aparecen capacidades nuevas, como el aprendizaje en contexto sin actualizar
+parámetros.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=8cm, height=4.6cm, xmode=log, ymode=log, xlabel={cómputo / datos / parámetros},
+        ylabel={pérdida}, xmin=1, xmax=1000, ymin=0.5, ymax=20, tick label style={font=\scriptsize},
+        label style={font=\small}, ticks=none]
+      \addplot[thick, UCMNavy, domain=1:1000] {20*x^(-0.35)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Esquema cualitativo de una ley de potencias (recta en escala log--log); no representa datos reales.}
+  \label{fig:escalamiento}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{Síntesis, laboratorio y ejercicios}
+
+\subsection{Síntesis}
+
+La atención es un promedio ponderado de \textbf{valores}, con pesos que se
+obtienen de la similitud entre una \textbf{consulta} y las \textbf{claves},
+normalizada con softmax. La atención de producto punto escalado,
+$\softmax(\Q\K^\top/\sqrt d)\Vm$, es la más usada; la aditiva permite
+dimensiones distintas. En la auto-atención, $\mathbf{Q}$, $\mathbf{K}$ y
+$\mathbf{V}$ provienen de la misma secuencia, y una máscara causal la vuelve
+apta para modelos autorregresivos. La atención multi-cabeza opera en varios
+subespacios en paralelo. El Transformer combina auto-atención ---paralelismo y
+camino $\mathcal{O}(1)$ entre posiciones, a un costo $\mathcal{O}(n^2d)$---,
+codificación posicional para recuperar el orden, residuales, normalización de
+capa y redes feed-forward posicionales. Es la base de BERT, T5, GPT y ViT.
+
+\subsection{Laboratorio}
+
+El cuaderno de atención del laboratorio, basado en el capítulo 3 de
+Raschka~\cite{raschka2024}, implementa en orden la auto-atención simple (con
+bucles y en forma matricial), la auto-atención con pesos entrenables
+(\texttt{SelfAttention\_v1} y \texttt{v2}, y un experimento sobre el factor
+$\sqrt{d_k}$), la atención causal con máscara y \emph{dropout}
+(\texttt{CausalAttention}) y la atención multi-cabeza (\texttt{ModuleList}
+frente a la división de pesos con \texttt{view}). La actividad final propone:
+
+\begin{enumerate}
+  \item Implementar a mano $\softmax(\mathbf{Q}\mathbf{K}^\top/\sqrt{d_k})\mathbf{V}$
+        con máscara opcional y compararla con
+        \texttt{F.scaled\_dot\_product\_attention}.
+  \item Copiar los pesos de \texttt{nn.MultiheadAttention} a la clase propia y
+        verificar que las salidas coinciden.
+  \item Mostrar que, sin codificación posicional, el orden no importa
+        (equivarianza a permutaciones) y que con la codificación sinusoidal sí
+        importa.
+  \item Construir un mini bloque Transformer con atención multi-cabeza, red
+        feed-forward, residuales y LayerNorm.
+\end{enumerate}
+
+Una nota sobre convenciones: en el laboratorio, la máscara booleana vale
+\texttt{True} donde \textbf{no} se debe atender y se aplica con
+\texttt{masked\_fill(..., -torch.inf)}; en el softmax enmascarado de d2l se usan
+longitudes válidas y un valor de $-10^{6}$. Es la misma idea.
+
+\subsection{Ejercicios}
+
+\begin{enumerate}
+  \item Demuestre que con $a(\qv,\kv_i)=\qv^\top\kv_i$ y $\kv_i=\vv_i$ se cumple
+        $\nabla_{\qv}\mathrm{Attention}(\qv,\mathcal{D})=\mathrm{Cov}_{p(\kv_i;\qv)}[\kv_i]$.
+  \item Muestre que $\mathrm{Var}(\qv^\top\kv)=d$ si las componentes de $\qv$ y
+        $\kv$ son independientes, con media 0 y varianza 1.
+  \item Reemplace la atención aditiva por producto punto escalado en el modelo
+        de Bahdanau. ¿Cambia la eficiencia del entrenamiento?
+  \item Visualice los pesos de cada cabeza en un Transformer entrenado. ¿Qué
+        cabezas podrían podarse?
+  \item Proponga una codificación posicional aprendible y compárela con la
+        sinusoidal.
+  \item En ViT, sustituya el token \texttt{<cls>} por un promedio de las
+        salidas (\emph{mean pooling}). ¿Qué cambia?
+\end{enumerate}

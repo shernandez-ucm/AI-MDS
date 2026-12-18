@@ -1,0 +1,564 @@
+% !TeX program = xelatex
+% Texto de Apoyo a la Docencia (TAD) — MDS221, Unidad 3
+% Construido a partir de las clases clase_3_1.tex a clase_3_6.tex,
+% con el formato de plantilla_TAD.tex.
+% Compilación: xelatex dos veces (índice y referencias cruzadas).
+%   cd latex && xelatex tad_unidad3.tex && xelatex tad_unidad3.tex
+
+\documentclass[11pt,letterpaper,oneside]{book}
+
+% -------------------------------------------------
+% Codificación, idioma y tipografía (plantilla TAD)
+% -------------------------------------------------
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage[spanish,es-nodecimaldot,es-noquoting,es-tabla]{babel}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+  \usepackage[spanish,es-nodecimaldot,es-noquoting,es-tabla]{babel}
+  \setmainfont{Carlito}
+\fi
+
+% -------------------------------------------------
+% Página y formato general (plantilla TAD)
+% -------------------------------------------------
+\usepackage[
+  top=2.5cm,
+  bottom=2.5cm,
+  left=3cm,
+  right=3cm
+]{geometry}
+\usepackage{setspace}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{csquotes}
+\usepackage{xcolor}
+
+% -------------------------------------------------
+% Paquetes adicionales para el contenido técnico
+% -------------------------------------------------
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{pifont}
+\usepackage{listings}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins, breakable}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows, arrows.meta, shapes, shapes.geometric, positioning,
+  fit, calc, matrix, chains, decorations.pathreplacing,
+  backgrounds, shadows, babel}
+
+\usepackage{hyperref}
+
+\setstretch{1.15}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{0.35em}
+\setcounter{secnumdepth}{3}
+% El índice muestra solo presentación, capítulos y secciones principales
+% del libro; no incorpora subtítulos internos.
+\setcounter{tocdepth}{0}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  urlcolor=blue,
+  citecolor=black,
+  pdftitle={Procesamiento de Lenguaje Natural y Modelos de Lenguaje},
+  pdfauthor={Sergio Hernández}
+}
+
+% -------------------------------------------------
+% Encabezado de capítulo: el título ya incluye "CAPÍTULO N.", así que se
+% suprime la línea "Capítulo N" que agrega la clase book, y se omite el
+% número de capítulo en el índice.
+% -------------------------------------------------
+\makeatletter
+\def\@makechapterhead#1{%
+  \vspace*{30\p@}%
+  {\parindent\z@ \raggedright \normalfont
+    \huge\bfseries #1\par\nobreak
+    \vskip 30\p@}}
+\makeatother
+
+% -------------------------------------------------
+% Colores (paleta de las diapositivas del curso)
+% -------------------------------------------------
+\definecolor{StanfordRed}{RGB}{140,21,21}
+\definecolor{LightGray}{RGB}{240,240,240}
+\definecolor{AccentGreen}{RGB}{0,130,100}
+\definecolor{UCMBlue}{RGB}{4,171,226}
+\definecolor{UCMNavy}{RGB}{20,65,134}
+\definecolor{mitblue}{RGB}{20,65,134}
+\definecolor{mitgray}{RGB}{169,169,169}
+
+% -------------------------------------------------
+% Comandos
+% -------------------------------------------------
+\providecommand{\R}{\mathbb{R}}
+\newcommand{\V}{\mathcal{V}}
+\newcommand{\Q}{\mathbf{Q}}
+\newcommand{\K}{\mathbf{K}}
+\newcommand{\Vm}{\mathbf{V}}
+\newcommand{\qv}{\mathbf{q}}
+\newcommand{\kv}{\mathbf{k}}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\softmax}{\mathrm{softmax}}
+\newcommand{\W}[1]{\mathbf{W}_{\textrm{#1}}}
+\newcommand{\bvec}[1]{\mathbf{b}_{\textrm{#1}}}
+\newcommand{\tok}[1]{\texttt{#1}}
+\newcommand{\bos}{\tok{<bos>}}
+\newcommand{\eos}{\tok{<eos>}}
+\newcommand{\good}{\leavevmode{\color{AccentGreen}\ding{51}}}
+\newcommand{\bad}{\leavevmode{\color{StanfordRed}\ding{55}}}
+
+% Ecuación destacada
+\newcommand{\formula}[1]{%
+  \begin{tcolorbox}[colback=UCMBlue!8, colframe=UCMBlue, arc=4pt,
+    boxsep=2pt, left=6pt, right=6pt, top=3pt, bottom=3pt]
+    #1
+  \end{tcolorbox}%
+}
+
+% Recuadros de texto: idea clave y advertencia
+\newtcolorbox{idea}[1][]{colback=UCMBlue!6, colframe=UCMNavy, arc=3pt,
+  fonttitle=\bfseries, breakable, left=6pt, right=6pt, title={#1}}
+\newtcolorbox{alerta}[1][]{colback=StanfordRed!5, colframe=StanfordRed!80!black,
+  arc=3pt, fonttitle=\bfseries, breakable, left=6pt, right=6pt, title={#1}}
+
+% Estilos TikZ comunes a los diagramas
+\tikzset{
+  box/.style={draw=UCMNavy, fill=mitblue!15, rounded corners=2pt, minimum height=0.6cm,
+    minimum width=2.6cm, font=\scriptsize, align=center},
+  smallbox/.style={draw=UCMNavy, fill=white, rounded corners=2pt, minimum height=0.5cm,
+    font=\scriptsize, align=center},
+  arr/.style={-{Stealth[length=2mm]}, thick, UCMNavy},
+}
+
+% Código fuente
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{UCMNavy}\bfseries,
+  commentstyle=\color{AccentGreen!80!black}\itshape,
+  stringstyle=\color{StanfordRed},
+  backgroundcolor=\color{LightGray},
+  frame=single, rulecolor=\color{UCMNavy},
+  framesep=4pt, xleftmargin=6pt, xrightmargin=6pt,
+  breaklines=true, breakatwhitespace=false,
+  columns=fullflexible, keepspaces=true,
+  showstringspaces=false, upquote=true,
+  captionpos=b, aboveskip=8pt, belowskip=8pt,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1
+}
+\lstset{style=py}
+\renewcommand{\lstlistingname}{Código}
+
+\captionsetup{font=small, labelfont=bf}
+
+% -------------------------------------------------
+% Datos del documento
+% -------------------------------------------------
+\newcommand{\TADtitulo}{Procesamiento de Lenguaje Natural y Modelos de Lenguaje}
+\newcommand{\TADsubtitulo}{De la bolsa de palabras al Transformer, el ajuste fino y la generación aumentada por recuperación}
+\newcommand{\TADautores}{Sergio Hernández}
+
+\setlength{\emergencystretch}{3em}
+\renewcommand{\chaptermark}[1]{\markright{\MakeUppercase{#1}}}
+\begin{document}
+
+% =================================================
+% PORTADA
+% =================================================
+\begin{titlepage}
+  \centering
+  \vspace*{2.5cm}
+
+  {\Large\bfseries TEXTOS DE APOYO A LA DOCENCIA\par}
+  \vspace{2cm}
+
+  {\huge\bfseries \TADtitulo\par}
+  \vspace{0.7cm}
+  {\Large \TADsubtitulo\par}
+
+  \vfill
+  {\large \TADautores\par}
+  \vspace{1.5cm}
+\end{titlepage}
+
+% =================================================
+% RESEÑA
+% =================================================
+\chapter*{Reseña}
+\addcontentsline{toc}{chapter}{Reseña}
+Este texto acompaña al lector desde la representación de palabras como vectores
+hasta los grandes modelos de lenguaje. Aprenderá a construir y entrenar redes
+recurrentes, modelos secuencia a secuencia y Transformers en PyTorch, a
+comprender cómo se preentrenan BERT y GPT, y a adaptarlos con ajuste fino
+eficiente y recuperación de documentos.
+
+% =================================================
+% BIOGRAFÍAS
+% =================================================
+\chapter*{Biografías}
+\addcontentsline{toc}{chapter}{Biografías}
+
+\section*{Sergio Hernández}
+Doctor (PhD) y académico de la Universidad Católica del Maule, donde dicta el
+curso Inteligencia Artificial (MDS221) del Magíster en Data Science. Su trabajo
+docente se centra en el aprendizaje profundo y sus aplicaciones a visión por
+computador y procesamiento de lenguaje natural.
+% [Completar con formación, líneas de investigación y trayectoria; máximo 70 palabras.]
+
+% =================================================
+% ÍNDICE
+% =================================================
+{\makeatletter\let\numberline\@gobble\makeatother
+\tableofcontents}
+\clearpage
+
+% =================================================
+% PRESENTACIÓN
+% =================================================
+\chapter*{Presentación}
+\addcontentsline{toc}{chapter}{Presentación}
+
+Los modelos de lenguaje dejaron de ser una curiosidad de laboratorio para
+convertirse en una herramienta de uso diario. Detrás de un asistente
+conversacional hay, sin embargo, una cadena de ideas que se construyeron una
+sobre otra durante más de una década: representar palabras como vectores,
+procesar secuencias con estado, traducir con un codificador y un decodificador,
+reemplazar la recurrencia por atención, preentrenar con texto sin etiquetas y,
+finalmente, adaptar un modelo general a una tarea concreta. Este libro recorre
+esa cadena en orden, de modo que cada capítulo resuelva una limitación que el
+anterior dejó planteada.
+
+El texto está dirigido a estudiantes de posgrado en ciencia de datos que ya
+conocen las redes neuronales, el descenso de gradiente y el uso básico de
+PyTorch. No supone experiencia previa en procesamiento de lenguaje natural. Cada
+tema se presenta en tres niveles complementarios: la intuición que lo motiva, la
+formulación matemática que lo precisa y el código que lo implementa. Los
+ejemplos numéricos provienen de los laboratorios del curso, de modo que el lector
+puede reproducirlos y contrastarlos con sus propios experimentos.
+
+El libro se organiza en seis capítulos. El Capítulo~1 presenta el campo, el
+ciclo de vida de los datos de texto y las representaciones clásicas y
+distribuidas de palabras (bolsa de palabras, TF-IDF, word2vec, GloVe y
+subpalabras). El Capítulo~2 introduce la capa de embedding, los modelos de
+lenguaje y las redes recurrentes, junto con sus variantes con compuertas (LSTM y
+GRU). El Capítulo~3 aborda los modelos secuencia a secuencia para traducción
+automática, la búsqueda en haz, la métrica BLEU y la atención de Bahdanau. El
+Capítulo~4 generaliza la atención al marco de consultas, claves y valores, y
+construye con ella la arquitectura Transformer. El Capítulo~5 explica cómo se
+preentrenan los dos grandes linajes de modelos actuales, BERT y GPT, e
+implementa GPT-2 desde cero. El Capítulo~6, por último, trata la adaptación de
+un modelo preentrenado: ajuste fino por instrucciones, métodos eficientes como
+LoRA, aprendizaje de preferencias y generación aumentada por recuperación (RAG).
+
+Al final de cada capítulo se proponen ejercicios teóricos y se indica el
+laboratorio que lo acompaña. El Anexo~\ref{anexo:labs} reúne esa
+correspondencia entre capítulos y cuadernos de trabajo.
+
+% =================================================
+% CAPÍTULOS
+% =================================================
+\input{tad_unidad3/capitulo1}
+\input{tad_unidad3/capitulo2}
+\input{tad_unidad3/capitulo3}
+\input{tad_unidad3/capitulo4}
+\input{tad_unidad3/capitulo5}
+\input{tad_unidad3/capitulo6}
+
+% =================================================
+% REFLEXIONES FINALES
+% =================================================
+\chapter*{Reflexiones finales}
+\addcontentsline{toc}{chapter}{Reflexiones finales}
+
+Si se mira el recorrido completo, el hilo conductor no es una arquitectura sino
+una pregunta: ¿de dónde sale la señal que enseña al modelo? Primero salió de
+reglas escritas a mano; luego, de conteos; después, de predecir palabras
+vecinas o la siguiente palabra en corpus cada vez más grandes; y hoy, de pares
+instrucción--respuesta y de preferencias humanas. Cada etapa redujo el trabajo
+manual de diseñar características y aumentó la cantidad de datos aprovechables.
+La arquitectura Transformer importa, sobre todo, porque permitió escalar esa
+señal: paraleliza el entrenamiento y conecta cualquier par de posiciones en un
+solo paso.
+
+Esa misma escala plantea preguntas que el texto apenas abre. Un modelo
+preentrenado hereda los sesgos, errores y datos personales de su corpus; un juez
+automático hereda las preferencias de quien lo entrenó; un sistema RAG trata
+como confiable un documento que puede contener instrucciones maliciosas. Ninguno
+de estos problemas se resuelve con una capa más: exigen documentar los datos,
+fijar el conjunto de prueba antes de empezar, validar las métricas automáticas
+contra juicio humano y desconfiar de los resultados que provienen de una sola
+ejecución.
+
+Queda también un mensaje práctico. La herramienta más grande no siempre es la
+adecuada: un codificador pequeño ajustado puede clasificar mejor y cien veces
+más rápido que un modelo generativo con instrucciones, y un buen índice de
+documentos puede corregir más errores que un nuevo ajuste fino. Invitamos al
+lector a enfrentar cada problema preguntándose primero qué falla ---¿el modelo no
+sabe, o no sabe cómo?--- y a medir cada decisión contra la anterior. Los
+capítulos de este libro entregan los conceptos; los laboratorios, la oportunidad
+de comprobarlos.
+
+% =================================================
+% REFERENCIAS BIBLIOGRÁFICAS
+% =================================================
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{Referencias bibliográficas}
+
+\bibitem{bahdanau2015}
+Bahdanau, D., Cho, K. y Bengio, Y. (2015).
+Neural machine translation by jointly learning to align and translate.
+\textit{International Conference on Learning Representations (ICLR)}. arXiv:1409.0473.
+
+\bibitem{bengio1994}
+Bengio, Y., Simard, P. y Frasconi, P. (1994).
+Learning long-term dependencies with gradient descent is difficult.
+\textit{IEEE Transactions on Neural Networks}, 5(2), 157--166.
+
+\bibitem{bojanowski2017}
+Bojanowski, P., Grave, E., Joulin, A. y Mikolov, T. (2017).
+Enriching word vectors with subword information.
+\textit{Transactions of the Association for Computational Linguistics}, 5, 135--146.
+
+\bibitem{brown2020}
+Brown, T. et al. (2020).
+Language models are few-shot learners.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 33.
+
+\bibitem{cho2014}
+Cho, K. et al. (2014).
+Learning phrase representations using RNN encoder--decoder for statistical machine translation.
+\textit{Conference on Empirical Methods in Natural Language Processing (EMNLP)}.
+
+\bibitem{cohen1960}
+Cohen, J. (1960).
+A coefficient of agreement for nominal scales.
+\textit{Educational and Psychological Measurement}, 20(1), 37--46.
+
+\bibitem{cormack2009}
+Cormack, G. V., Clarke, C. L. A. y Büttcher, S. (2009).
+Reciprocal rank fusion outperforms Condorcet and individual rank learning methods.
+\textit{ACM SIGIR Conference on Research and Development in Information Retrieval}.
+
+\bibitem{dettmers2023}
+Dettmers, T., Pagnoni, A., Holtzman, A. y Zettlemoyer, L. (2023).
+QLoRA: Efficient finetuning of quantized LLMs.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 36.
+
+\bibitem{devlin2019}
+Devlin, J., Chang, M.-W., Lee, K. y Toutanova, K. (2019).
+BERT: Pre-training of deep bidirectional Transformers for language understanding.
+\textit{Conference of the North American Chapter of the ACL (NAACL)}.
+
+\bibitem{dosovitskiy2021}
+Dosovitskiy, A. et al. (2021).
+An image is worth 16x16 words: Transformers for image recognition at scale.
+\textit{International Conference on Learning Representations (ICLR)}.
+
+\bibitem{firth1957}
+Firth, J. R. (1957).
+A synopsis of linguistic theory, 1930--1955.
+En \textit{Studies in Linguistic Analysis} (pp.~1--32). Blackwell.
+
+\bibitem{gebru2021}
+Gebru, T. et al. (2021).
+Datasheets for datasets.
+\textit{Communications of the ACM}, 64(12), 86--92.
+
+\bibitem{hendrycks2016}
+Hendrycks, D. y Gimpel, K. (2016).
+Gaussian error linear units (GELUs).
+arXiv:1606.08415.
+
+\bibitem{hochreiter1997}
+Hochreiter, S. y Schmidhuber, J. (1997).
+Long short-term memory.
+\textit{Neural Computation}, 9(8), 1735--1780.
+
+\bibitem{hu2022}
+Hu, E. J. et al. (2022).
+LoRA: Low-rank adaptation of large language models.
+\textit{International Conference on Learning Representations (ICLR)}. arXiv:2106.09685.
+
+\bibitem{jurafsky}
+Jurafsky, D. y Martin, J. H. (s.f.).
+\textit{Speech and Language Processing} (3.\textsuperscript{a} ed., borrador).
+\url{https://web.stanford.edu/~jurafsky/slp3/}
+
+\bibitem{kaplan2020}
+Kaplan, J. et al. (2020).
+Scaling laws for neural language models.
+arXiv:2001.08361.
+
+\bibitem{lewis2020}
+Lewis, P. et al. (2020).
+Retrieval-augmented generation for knowledge-intensive NLP tasks.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 33.
+
+\bibitem{liu2024}
+Liu, S.-Y. et al. (2024).
+DoRA: Weight-decomposed low-rank adaptation.
+\textit{International Conference on Machine Learning (ICML)}.
+
+\bibitem{mikolov2013}
+Mikolov, T., Sutskever, I., Chen, K., Corrado, G. y Dean, J. (2013).
+Distributed representations of words and phrases and their compositionality.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 26.
+
+\bibitem{nadaraya1964}
+Nadaraya, E. A. (1964).
+On estimating regression.
+\textit{Theory of Probability and Its Applications}, 9(1), 141--142.
+
+\bibitem{olah2015}
+Olah, C. (2015).
+Understanding LSTM networks.
+\url{https://colah.github.io/posts/2015-08-Understanding-LSTMs/}
+
+\bibitem{papineni2002}
+Papineni, K., Roukos, S., Ward, T. y Zhu, W.-J. (2002).
+BLEU: A method for automatic evaluation of machine translation.
+\textit{Annual Meeting of the Association for Computational Linguistics (ACL)}.
+
+\bibitem{parthasarathy2024}
+Parthasarathy, V. B., Zafar, A., Khan, A. y Shahid, A. (2024).
+The ultimate guide to fine-tuning LLMs from basics to breakthroughs.
+arXiv:2408.13296.
+
+\bibitem{pascanu2013}
+Pascanu, R., Mikolov, T. y Bengio, Y. (2013).
+On the difficulty of training recurrent neural networks.
+\textit{International Conference on Machine Learning (ICML)}.
+
+\bibitem{pennington2014}
+Pennington, J., Socher, R. y Manning, C. D. (2014).
+GloVe: Global vectors for word representation.
+\textit{Conference on Empirical Methods in Natural Language Processing (EMNLP)}.
+
+\bibitem{peters2018}
+Peters, M. E. et al. (2018).
+Deep contextualized word representations.
+\textit{Conference of the North American Chapter of the ACL (NAACL)}.
+
+\bibitem{radford2018}
+Radford, A., Narasimhan, K., Salimans, T. y Sutskever, I. (2018).
+\textit{Improving language understanding by generative pre-training}.
+Informe técnico, OpenAI.
+
+\bibitem{radford2019}
+Radford, A. et al. (2019).
+\textit{Language models are unsupervised multitask learners}.
+Informe técnico, OpenAI.
+
+\bibitem{rafailov2023}
+Rafailov, R. et al. (2023).
+Direct preference optimization: Your language model is secretly a reward model.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 36.
+
+\bibitem{raffel2020}
+Raffel, C. et al. (2020).
+Exploring the limits of transfer learning with a unified text-to-text Transformer.
+\textit{Journal of Machine Learning Research}, 21(140), 1--67.
+
+\bibitem{raschka2024}
+Raschka, S. (2024).
+\textit{Build a Large Language Model (From Scratch)}.
+Manning.
+
+\bibitem{robertson2009}
+Robertson, S. y Zaragoza, H. (2009).
+The probabilistic relevance framework: BM25 and beyond.
+\textit{Foundations and Trends in Information Retrieval}, 3(4), 333--389.
+
+\bibitem{schulman2017}
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A. y Klimov, O. (2017).
+Proximal policy optimization algorithms.
+arXiv:1707.06347.
+
+\bibitem{schuster1997}
+Schuster, M. y Paliwal, K. K. (1997).
+Bidirectional recurrent neural networks.
+\textit{IEEE Transactions on Signal Processing}, 45(11), 2673--2681.
+
+\bibitem{sennrich2016}
+Sennrich, R., Haddow, B. y Birch, A. (2016).
+Neural machine translation of rare words with subword units.
+\textit{Annual Meeting of the Association for Computational Linguistics (ACL)}.
+
+\bibitem{sutskever2014}
+Sutskever, I., Vinyals, O. y Le, Q. V. (2014).
+Sequence to sequence learning with neural networks.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 27.
+
+\bibitem{tam}
+Tam, A. (s.f.).
+\textit{Building a plain Seq2Seq model for language translation}.
+Machine Learning Mastery.
+
+\bibitem{vaswani2017}
+Vaswani, A. et al. (2017).
+Attention is all you need.
+\textit{Advances in Neural Information Processing Systems (NeurIPS)}, 30.
+
+\bibitem{wang2022}
+Wang, L. et al. (2022).
+Text embeddings by weakly-supervised contrastive pre-training.
+arXiv:2212.03533.
+
+\bibitem{warner2024}
+Warner, B. et al. (2024).
+Smarter, better, faster, longer: A modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference.
+arXiv:2412.13663.
+
+\bibitem{watson1964}
+Watson, G. S. (1964).
+Smooth regression analysis.
+\textit{Sankhyā: The Indian Journal of Statistics, Series A}, 26(4), 359--372.
+
+\bibitem{zhang2023}
+Zhang, A., Lipton, Z. C., Li, M. y Smola, A. J. (2023).
+\textit{Dive into Deep Learning}.
+Cambridge University Press. \url{https://d2l.ai}
+
+\end{thebibliography}
+
+% =================================================
+% ANEXOS
+% =================================================
+\appendix
+\chapter{Guía de laboratorios}\label{anexo:labs}
+
+Cada capítulo se acompaña de un cuaderno de Jupyter de la carpeta
+\texttt{labs/} del curso. La tabla siguiente indica qué cuaderno corresponde a
+cada capítulo y qué secciones del libro conviene repasar antes de abordarlo.
+
+\begin{center}
+  \small
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Cap.} & \textbf{Cuaderno} & \textbf{Actividad principal} \\
+    \midrule
+    1 & \texttt{3.1\_TextRepresentation\-PyTorch} & Vocabulario de AG\_NEWS, clasificador lineal sobre bolsa de palabras, bigramas y TF-IDF. \\
+    2 & \texttt{3.4\_EmbeddingsPyTorch}, \texttt{3.2\_RNNPyTorch} & Clasificador con embeddings y \texttt{EmbeddingBag}; RNN, LSTM y LSTM empaquetada en AG\_NEWS. \\
+    3 & \texttt{3.3\_RNN\_seq2seq} & Traducción inglés--francés con LSTM, búsqueda en haz, BLEU y atención de Bahdanau. \\
+    4 & \texttt{3.4\_AtencionPyTorch} & Auto-atención simple, con pesos, causal y multi-cabeza; codificación posicional; mini bloque Transformer. \\
+    5 & \texttt{3.5\_PreentrenamientoGPT} & Construcción de GPT-2 desde cero, conteo de parámetros y generación de texto. \\
+    6 & \texttt{3.6\_RAG\_SFT\_LoRA} & Ajuste fino por instrucciones con LoRA y un sistema RAG mínimo. \\
+    \bottomrule
+  \end{tabularx}
+\end{center}
+
+\end{document}

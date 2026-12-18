@@ -1,0 +1,799 @@
+% =================================================================
+% CAPÍTULO 3 — basado en clase_3_3.tex
+% =================================================================
+\chapter{CAPÍTULO 3. MODELOS SECUENCIA A SECUENCIA CON REDES RECURRENTES}
+\label{cap:seq2seq}
+
+Todas las tareas del capítulo anterior involucraban \textbf{una} secuencia:
+clasificarla o predecir su siguiente token. En la traducción automática, en
+cambio, la entrada y la salida son secuencias \textbf{de largo distinto} y sin
+alineación palabra a palabra: \texttt{they are watching .} se traduce como
+\texttt{ils regardent .}. Este capítulo presenta la arquitectura
+\textbf{codificador--decodificador}~\cite{sutskever2014,cho2014} construida con
+dos LSTM, su entrenamiento con \emph{teacher forcing} y pérdida enmascarada, la
+generación de traducciones mediante búsqueda voraz y búsqueda en haz, la
+evaluación con BLEU y, finalmente, la atención de Bahdanau~\cite{bahdanau2015},
+que elimina el cuello de botella del contexto fijo. Todo el código corresponde
+al laboratorio de traducción inglés--francés, basado en un artículo de
+A.~Tam~\cite{tam}.
+
+% -----------------------------------------------------------------
+\section{La arquitectura codificador--decodificador}
+
+\subsection{El problema: secuencia a secuencia sin alineación}
+
+En la traducción automática, la entrada (inglés) y la salida (francés) tienen
+\textbf{largo variable} y \textbf{distinto}, y no hay correspondencia uno a uno
+entre sus palabras: \texttt{he's calm .} se traduce como
+\texttt{il est calme .}. Una sola RNN que emita una salida por cada entrada
+---el esquema de secuencia alineada del Capítulo~\ref{cap:rnn}--- no sirve. La
+solución es usar \textbf{dos RNN} con roles distintos
+(Figura~\ref{fig:encdec}). El \textbf{codificador} lee la entrada y la comprime
+en una representación de forma \textbf{fija}; el \textbf{decodificador} genera
+la salida token a token, condicionado en esa representación.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      blk/.style={draw=UCMNavy, rounded corners=3pt, minimum width=2.6cm, minimum height=1cm, font=\small, align=center},
+      a/.style={-{Stealth[length=2mm]}, UCMNavy, thick}
+    ]
+    \node[font=\small, align=center] (in) at (0,0) {entrada de largo $T$\\\texttt{they are watching .}};
+    \node[blk, fill=UCMBlue!25] (e) at (4,0) {Codificador\\(RNN)};
+    \node[blk, fill=AccentGreen!25] (d) at (9,0) {Decodificador\\(RNN)};
+    \node[font=\small, align=center] (out) at (13,0) {salida de largo $T'$\\\texttt{ils regardent .}};
+    \draw[a] (in) -- (e);
+    \draw[a] (e) -- node[above, font=\scriptsize, text=StanfordRed] {contexto $\mathbf{c}$} node[below, font=\scriptsize, text=StanfordRed] {(forma fija)} (d);
+    \draw[a] (d) -- (out);
+  \end{tikzpicture}}
+  \caption{Arquitectura codificador--decodificador.}
+  \label{fig:encdec}
+\end{figure}
+
+La Figura~\ref{fig:seq2seq} muestra el modelo desenrollado. El codificador lee
+\texttt{they are watching .} y resume todo en su último estado $\mathbf{h}_T$.
+El decodificador parte de ese estado, recibe primero el token de inicio \bos{}
+y produce \texttt{ils regardent .} hasta emitir el token de fin \eos. En
+esencia, el decodificador es un \textbf{modelo de lenguaje condicionado} en el
+contexto $\mathbf{c}$.
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      cell/.style={draw=UCMNavy, fill=UCMBlue!25, rounded corners=3pt, minimum width=1.5cm, minimum height=0.8cm, font=\small},
+      dcell/.style={draw=UCMNavy, fill=AccentGreen!25, rounded corners=3pt, minimum width=1.5cm, minimum height=0.8cm, font=\small},
+      tk/.style={font=\scriptsize\ttfamily, minimum height=0.5cm, inner sep=1pt},
+      a/.style={-{Stealth[length=2mm]}, UCMNavy, thick}
+    ]
+    \foreach \i/\w in {1/they, 2/are, 3/watching, 4/.}{
+      \node[cell] (e\i) at (\i*1.9, 0) {$\mathbf{h}_{\i}$};
+      \node[tk] (ex\i) at (\i*1.9, -1.3) {\w};
+      \draw[a] (ex\i) -- (e\i);
+    }
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a] (e\i) -- (e\j);}
+    \node[font=\scriptsize\bfseries, text=UCMNavy] at (4.75, 0.95) {Codificador};
+    \foreach \i/\w/\y in {1/{<bos>}/{ils}, 2/{ils}/{regardent}, 3/{regardent}/{.}, 4/{.}/{<eos>}}{
+      \node[dcell] (d\i) at (\i*1.9+9.5, 0) {$\mathbf{s}_{\i}$};
+      \node[tk] (dx\i) at (\i*1.9+9.5, -1.3) {\w};
+      \node[tk] (dy\i) at (\i*1.9+9.5, 1.3) {\y};
+      \draw[a] (dx\i) -- (d\i);
+      \draw[a] (d\i) -- (dy\i);
+    }
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a] (d\i) -- (d\j);}
+    \node[font=\scriptsize\bfseries, text=AccentGreen!70!black] at (14.25, 2.0) {Decodificador};
+    \draw[a, StanfordRed, very thick] (e4) -- node[above, font=\scriptsize, text=StanfordRed] {$\mathbf{c}$} (d1);
+  \end{tikzpicture}}
+  \caption{Seq2seq con dos RNN: el estado final del codificador inicializa el decodificador.}
+  \label{fig:seq2seq}
+\end{figure}
+
+\subsection{El codificador}
+
+El codificador transforma una secuencia de largo variable en una
+\textbf{variable de contexto} de forma fija:
+\formula{\[
+  \mathbf{h}_t = f(\mathbf{x}_t,\, \mathbf{h}_{t-1}), \qquad \mathbf{c} = q(\mathbf{h}_1,\ldots,\mathbf{h}_T).
+\]}
+Aquí $f$ es la capa recurrente ---en el laboratorio, una \textbf{LSTM}
+multicapa, cuyo estado es el par $(\mathbf{H},\mathbf{C})$ de estado oculto y
+celda---, y $q$ es una función de resumen, que en el caso más simple toma el
+estado final, $\mathbf{c}=(\mathbf{H}_T,\mathbf{C}_T)$. La entrada
+$\mathbf{x}_t$ es el \textbf{embedding} del token $t$. Como se vio en el
+Capítulo~\ref{cap:rnn}, la secuencia se \textbf{empaqueta} para que el relleno
+no contamine el estado final (Código~\ref{lst:encoder}).
+
+\begin{lstlisting}[caption={Codificador LSTM.}, label={lst:encoder}]
+class EncoderLSTM(nn.Module):
+    def __init__(self, vocab_size, embedding_dim, hidden_dim,
+                 num_layers=2, dropout=0.1, pad_id=0):
+        super().__init__()
+        self.embedding = nn.Embedding(vocab_size, embedding_dim,
+                                      padding_idx=pad_id)
+        self.rnn = nn.LSTM(embedding_dim, hidden_dim, num_layers,
+                           batch_first=True, dropout=dropout)
+
+    def forward(self, src, lengths):   # src: (B, T)
+        x = self.embedding(src)        # (B, T, E)
+        packed = pack_padded_sequence(x, lengths.cpu(),
+                    batch_first=True, enforce_sorted=False)
+        out, (h, c) = self.rnn(packed)
+        outputs, _ = pad_packed_sequence(out, batch_first=True,
+                                         total_length=src.size(1))
+        return outputs, (h, c)         # (B, T, H), (L, B, H)
+\end{lstlisting}
+
+\subsection{El decodificador}
+
+El decodificador predice cada token de salida a partir del contexto y de lo ya
+emitido:
+\formula{\[
+  \mathbf{s}_0 = \mathbf{c},\qquad \mathbf{s}_{t'} = g(y_{t'-1},\, \mathbf{s}_{t'-1}),\qquad
+  P(y_{t'+1}\mid y_1,\ldots,y_{t'},\mathbf{c}) = \mathrm{softmax}(\mathbf{W}_o\mathbf{s}_{t'}+\mathbf{b}_o).
+\]}
+Los estados finales $(\mathbf{H},\mathbf{C})$ del codificador
+\textbf{inicializan} los del decodificador, lo que exige que ambos tengan el
+mismo número de capas y el mismo tamaño oculto. Una variante concatena
+$\mathbf{c}$ al embedding de entrada en cada paso, de modo que
+$\mathbf{s}_{t'} = g(y_{t'-1},\mathbf{c},\mathbf{s}_{t'-1})$; la atención,
+que se presenta al final del capítulo, generaliza esta idea. La capa de salida
+es una proyección lineal al tamaño del vocabulario (Código~\ref{lst:decoder}).
+
+\begin{lstlisting}[caption={Decodificador LSTM y modelo seq2seq.}, label={lst:decoder}]
+class DecoderLSTM(nn.Module):
+    def __init__(self, vocab_size, embedding_dim, hidden_dim,
+                 num_layers=2, dropout=0.1, pad_id=0):
+        super().__init__()
+        self.embedding = nn.Embedding(vocab_size, embedding_dim,
+                                      padding_idx=pad_id)
+        self.rnn = nn.LSTM(embedding_dim, hidden_dim, num_layers,
+                           batch_first=True, dropout=dropout)
+        self.out = nn.Linear(hidden_dim, vocab_size)
+
+    def forward(self, tgt_in, state):  # tgt_in: (B, T')
+        o, state = self.rnn(self.embedding(tgt_in), state)
+        return self.out(o), state      # (B, T', V)
+
+class Seq2SeqLSTM(nn.Module):
+    def __init__(self, encoder, decoder):
+        super().__init__()
+        self.encoder, self.decoder = encoder, decoder
+
+    def forward(self, src, lengths, tgt_in):
+        _, state = self.encoder(src, lengths)
+        logits, _ = self.decoder(tgt_in, state)
+        return logits
+\end{lstlisting}
+
+\subsection{Capas del modelo y formas de los tensores}
+
+La Figura~\ref{fig:capas-seq2seq} resume las capas del modelo: embedding y dos
+capas LSTM en el codificador; embedding, dos capas LSTM y una capa densa con
+softmax en el decodificador. Cada capa LSTM del codificador entrega su estado
+inicial a la capa correspondiente del decodificador. La Tabla~\ref{tab:formas}
+indica las formas de los tensores en PyTorch. En el laboratorio, con lotes de
+64 y un vocabulario BPE de 8\,000 tokens, \texttt{num\_layers=2} y
+\texttt{hidden=256}, los logits tienen forma $(64, T', 8000)$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.2,
+      l/.style={draw=UCMNavy, rounded corners=2pt, minimum width=2.6cm, minimum height=0.6cm, font=\scriptsize, align=center},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick}
+    ]
+    \node[l, fill=UCMBlue!15] (ee) at (0,0) {Embedding};
+    \node[l, fill=UCMBlue!30] (er1) at (0,1.0) {LSTM capa 1};
+    \node[l, fill=UCMBlue!30] (er2) at (0,2.0) {LSTM capa 2};
+    \node[font=\scriptsize\ttfamily] at (0,-0.8) {X: (B, T)};
+    \draw[a] (0,-0.55) -- (ee); \draw[a] (ee) -- (er1); \draw[a] (er1) -- (er2);
+    \node[font=\small\bfseries, text=UCMNavy] at (0,2.7) {Codificador};
+    \node[l, fill=AccentGreen!15] (de) at (5,0) {Embedding};
+    \node[l, fill=AccentGreen!30] (dr1) at (5,1.0) {LSTM capa 1};
+    \node[l, fill=AccentGreen!30] (dr2) at (5,2.0) {LSTM capa 2};
+    \node[l, fill=orange!25] (dd) at (5,3.0) {Densa + softmax};
+    \node[font=\scriptsize\ttfamily] at (5,-0.8) {Y\_in: (B, T')};
+    \draw[a] (5,-0.55) -- (de); \draw[a] (de) -- (dr1); \draw[a] (dr1) -- (dr2); \draw[a] (dr2) -- (dd);
+    \node[font=\scriptsize\ttfamily] at (5,3.75) {(B, T', |V|)};
+    \draw[a] (dd) -- (5,3.5);
+    \node[font=\small\bfseries, text=AccentGreen!70!black] at (5,-1.3) {Decodificador};
+    \draw[a, StanfordRed, thick] (er1.east) -- (dr1.west);
+    \draw[a, StanfordRed, thick] (er2.east) -- (dr2.west);
+    \node[font=\scriptsize, text=StanfordRed, fill=white, inner sep=1pt] at (2.5,1.5) {$(\mathbf{H},\mathbf{C})$ iniciales};
+  \end{tikzpicture}
+  \caption{Capas del modelo seq2seq con LSTM de dos capas.}
+  \label{fig:capas-seq2seq}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Formas de los tensores en el modelo seq2seq.}
+  \label{tab:formas}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Tensor & Forma \\
+    \midrule
+    Embeddings & (B, T, embed) \\
+    Salida del codificador & (B, T, hiddens) \\
+    Estados $\mathbf{H},\mathbf{C}$ & (capas, B, hiddens) \\
+    Logits del decodificador & (B, T', $|\V|$) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------
+\section{Entrenamiento}
+
+\subsection{\emph{Teacher forcing}}
+
+Durante el entrenamiento se conoce la traducción correcta, de modo que se
+alimenta al decodificador con la \textbf{secuencia objetivo real} y no con sus
+propias predicciones. La entrada del decodificador es \bos{} seguido del
+objetivo sin su último token; las etiquetas son el mismo objetivo desplazado una
+posición, terminado en \eos{} (Figura~\ref{fig:teacher}). Es el mismo
+desplazamiento de un token que en los modelos de lenguaje del
+Capítulo~\ref{cap:rnn}.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.2,
+      c/.style={draw=UCMNavy, minimum width=1.5cm, minimum height=0.55cm, font=\scriptsize\ttfamily, inner sep=1pt},
+    ]
+    \node[font=\small\bfseries, anchor=east] at (-0.9, 0) {entrada};
+    \node[font=\small\bfseries, anchor=east] at (-0.9, -0.9) {etiqueta};
+    \foreach \w [count=\i from 0] in {{<bos>},{ils},{regardent},{.}}{
+      \node[c, fill=UCMBlue!20] at (\i*1.3, 0) {\w};
+    }
+    \foreach \w [count=\i from 0] in {{ils},{regardent},{.},{<eos>}}{
+      \node[c, fill=orange!30] at (\i*1.3, -0.9) {\w};
+    }
+    \foreach \i in {0,...,3}{\draw[-{Stealth[length=1.5mm]}, mitgray] (\i*1.3, -0.27) -- (\i*1.3, -0.63);}
+  \end{tikzpicture}
+  \caption{\emph{Teacher forcing}: la entrada del decodificador es el objetivo desplazado y precedido de \bos.}
+  \label{fig:teacher}
+\end{figure}
+
+La razón es práctica. Si el modelo se equivoca en el paso $t'$ y usa su error
+como entrada, los pasos siguientes se contaminan y el entrenamiento converge
+lentamente. Con \emph{teacher forcing}, cada paso se entrena sobre un contexto
+correcto. La alternativa es alimentar la predicción previa también durante el
+entrenamiento, como hace el artículo de Tam~\cite{tam}: el entrenamiento se
+alinea con lo que ocurre en inferencia, pero es más lento. En predicción no se
+dispone del objetivo, de modo que siempre se usa la salida previa.
+
+\subsection{Relleno y pérdida con máscara}
+
+Un minilote requiere secuencias del mismo largo, de modo que las más cortas se
+rellenan al final con \tok{<pad>}. Predecir \tok{<pad>} no tiene sentido: esas
+posiciones \textbf{no deben contar} ni en la pérdida ni en el gradiente. Si
+$\ell_i$ es la pérdida por token, sin reducir, y
+$m_i = \mathbb{1}[y_i \neq \tok{<pad>}]$ es una máscara, la \textbf{entropía
+cruzada enmascarada} es
+\formula{\[
+  \mathcal{L} = \frac{\sum_i m_i\,\ell_i}{\sum_i m_i}.
+\]}
+Por ejemplo, para la secuencia \texttt{va ! <eos> <pad> <pad> <pad>}, la
+máscara vale $(1,1,1,0,0,0)$. En PyTorch basta con indicar
+\texttt{ignore\_index} en la función de pérdida (Código~\ref{lst:maskloss}).
+
+\begin{lstlisting}[caption={Pérdida enmascarada con \texttt{ignore\_index}.}, label={lst:maskloss}]
+loss_fn = nn.CrossEntropyLoss(ignore_index=PAD)
+
+logits = model(src, lengths, tgt[:, :-1])  # (B, T', V)
+labels = tgt[:, 1:]                        # (B, T')
+loss = loss_fn(logits.reshape(-1, logits.size(-1)), labels.reshape(-1))
+\end{lstlisting}
+
+\subsection{El bucle de entrenamiento}
+
+El Código~\ref{lst:trainseq2seq} entrena el modelo con los hiperparámetros de la
+Tabla~\ref{tab:hiper-seq2seq}. Los datos son pares inglés--francés del proyecto
+Anki, tokenizados con BPE de 8\,000 subpalabras. Nótese el recorte de gradiente,
+indispensable en redes recurrentes.
+
+\begin{lstlisting}[caption={Entrenamiento del modelo seq2seq.}, label={lst:trainseq2seq}]
+model = Seq2SeqLSTM(
+    EncoderLSTM(len(en_vocab), 256, 256, 2, 0.1),
+    DecoderLSTM(len(fr_vocab), 256, 256, 2, 0.1)).to(device)
+opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+for epoch in range(EPOCHS):
+    model.train()
+    for src, lengths, tgt in train_loader:
+        src, tgt = src.to(device), tgt.to(device)
+        opt.zero_grad()
+        logits = model(src, lengths, tgt[:, :-1])
+        loss = loss_fn(logits.reshape(-1, logits.size(-1)),
+                       tgt[:, 1:].reshape(-1))
+        loss.backward()
+        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+\end{lstlisting}
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Hiperparámetros del modelo seq2seq del laboratorio.}
+  \label{tab:hiper-seq2seq}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Datos & Anki inglés--francés \\
+    Tokenizador & BPE, 8\,000 subpalabras \\
+    \texttt{batch\_size} & 64 \\
+    \texttt{embed\_size} & 256 \\
+    \texttt{num\_hiddens} & 256 \\
+    Capas LSTM & 2 \\
+    \emph{Dropout} & 0.1 \\
+    Optimizador & Adam, $\eta=10^{-3}$ \\
+    Épocas & 6 \\
+    Recorte de gradiente & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------
+\section{Predicción}
+
+\subsection{Predicción token a token}
+
+En inferencia no hay objetivo, de modo que se genera \textbf{un token por
+paso} (Figura~\ref{fig:prediccion}): se codifica la entrada y se inicializa el
+estado del decodificador; se alimenta \bos{} en el primer paso; en cada paso se
+elige el token de \textbf{mayor probabilidad} y se usa como entrada del
+siguiente; y se detiene la generación al emitir \eos{} o al alcanzar un largo
+máximo. Formalmente,
+\formula{\[
+  \hat{y}_{t'+1} = \arg\max_{y}\; P(y \mid \hat{y}_1,\ldots,\hat{y}_{t'},\mathbf{c}).
+\]}
+En el laboratorio, la función \texttt{translate\_greedy} usa
+\texttt{model.start} para codificar la entrada y \texttt{model.step} para
+avanzar un token del decodificador guardando su estado; la generación se corta
+al emitir \eos{} o a los 40 tokens. Esta es una búsqueda \textbf{voraz}: no
+corrige un error pasado. La sección siguiente muestra que no es óptima y cómo
+mejorarla.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.2,
+      dcell/.style={draw=UCMNavy, fill=AccentGreen!25, rounded corners=3pt, minimum width=1.2cm, minimum height=0.65cm, font=\scriptsize},
+      tk/.style={font=\scriptsize\ttfamily},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick}
+    ]
+    \node[draw=UCMNavy, fill=UCMBlue!25, rounded corners=3pt, minimum width=1.4cm, minimum height=0.65cm, font=\scriptsize] (enc) at (0,0) {Cod.};
+    \foreach \i/\w/\y in {1/{<bos>}/{ils}, 2/{ils}/{regardent}, 3/{regardent}/{.}, 4/{.}/{<eos>}}{
+      \node[dcell] (d\i) at (\i*1.7+0.4, 0) {$\mathbf{s}_{\i}$};
+      \node[tk] (dx\i) at (\i*1.7+0.4, -1.0) {\w};
+      \node[tk] (dy\i) at (\i*1.7+0.4, 1.0) {\y};
+      \draw[a] (dx\i) -- (d\i);
+      \draw[a] (d\i) -- (dy\i);
+    }
+    \draw[a] (enc) -- node[above, font=\scriptsize, text=StanfordRed] {$\mathbf{c}$} (d1);
+    \foreach \i/\j in {1/2,2/3,3/4}{\draw[a] (d\i) -- (d\j);}
+    \foreach \i/\j in {1/2,2/3,3/4}{
+      \draw[a, StanfordRed, dashed] (dy\i.east) to[bend left=35] (dx\j.north west);
+    }
+  \end{tikzpicture}
+  \caption{Predicción token a token: la salida de cada paso (líneas rojas) es la entrada del siguiente.}
+  \label{fig:prediccion}
+\end{figure}
+
+% -----------------------------------------------------------------
+\section{Búsqueda en haz}
+
+\subsection{La búsqueda voraz no es óptima}
+
+Sea $\mathcal{Y}$ el vocabulario de salida, que incluye \eos, y $T'$ el largo
+máximo de la salida. La búsqueda voraz elige en cada paso
+\formula{\[
+  y_{t'} = \arg\max_{y\in\mathcal{Y}} P(y\mid y_1,\ldots,y_{t'-1},\mathbf{c}),
+\]}
+pero la secuencia óptima es la que maximiza el \textbf{producto} completo
+\formula{\[
+  \prod_{t'=1}^{T'} P(y_{t'}\mid y_1,\ldots,y_{t'-1},\mathbf{c}).
+\]}
+Elegir lo mejor en cada paso no garantiza la mejor secuencia, porque una
+elección temprana subóptima puede compensarse después. La
+Figura~\ref{fig:voraz} muestra un ejemplo con los tokens A, B, C y \eos. La
+búsqueda voraz produce la secuencia A, B, C, \eos{} con probabilidad
+$0.5\times0.4\times0.4\times0.6 = 0.048$; si en el segundo paso se elige C, la
+segunda opción, la secuencia A, C, B, \eos{} alcanza
+$0.5\times0.3\times0.6\times0.6 = 0.054$.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.1,
+      n/.style={draw=UCMNavy, rounded corners=2pt, minimum width=1.2cm, minimum height=0.85cm, font=\scriptsize, align=center},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick}
+    ]
+    \node[font=\small\bfseries, anchor=east] at (-0.7, 0) {Voraz};
+    \foreach \w/\pr [count=\i from 0] in {A/0.5, B/0.4, C/0.4, {\texttt{<eos>}}/0.6}{
+      \node[n, fill=UCMBlue!25] (g\i) at (\i*1.8, 0) {\w\\{\tiny $\pr$}};
+    }
+    \foreach \i/\j in {0/1,1/2,2/3}{\draw[a] (g\i) -- (g\j);}
+    \node[font=\small, anchor=west] at (6.1, 0) {$=0.048$};
+    \node[font=\small\bfseries, anchor=east] at (-0.7, -1.4) {Mejor};
+    \foreach \w/\pr [count=\i from 0] in {A/0.5, C/0.3, B/0.6, {\texttt{<eos>}}/0.6}{
+      \node[n, fill=AccentGreen!25] (m\i) at (\i*1.8, -1.4) {\w\\{\tiny $\pr$}};
+    }
+    \foreach \i/\j in {0/1,1/2,2/3}{\draw[a] (m\i) -- (m\j);}
+    \node[font=\small\bfseries, anchor=west, text=AccentGreen!70!black] at (6.1, -1.4) {$=0.054$};
+  \end{tikzpicture}
+  \caption{La búsqueda voraz no encuentra la secuencia más probable.}
+  \label{fig:voraz}
+\end{figure}
+
+\subsection{Búsqueda exhaustiva y su costo}
+
+La alternativa extrema es enumerar \textbf{todas} las secuencias, calcular su
+probabilidad y quedarse con la mejor, lo que requiere evaluar
+$\mathcal{O}(|\mathcal{Y}|^{T'})$ secuencias. Con $|\mathcal{Y}| = 10\,000$ y
+$T'=10$, eso significa $10\,000^{10} = 10^{40}$ evaluaciones: inviable. La
+búsqueda voraz, en cambio, evalúa $\mathcal{O}(|\mathcal{Y}|\,T')$, es decir,
+$10^{5}$ en el mismo ejemplo. La búsqueda en haz se ubica entre ambos extremos
+(Tabla~\ref{tab:busquedas}): mantiene \textbf{$k$ candidatos} en paralelo, en
+lugar de uno o de todos.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Compromiso entre exactitud y costo de las estrategias de búsqueda.}
+  \label{tab:busquedas}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Estrategia & Costo & ¿Óptima? \\
+    \midrule
+    Voraz & $\mathcal{O}(|\mathcal{Y}|T')$ & no \\
+    Exhaustiva & $\mathcal{O}(|\mathcal{Y}|^{T'})$ & sí \\
+    Haz (tamaño $k$) & $\mathcal{O}(k|\mathcal{Y}|T')$ & aproximada \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{El algoritmo}
+
+La búsqueda en haz tiene un hiperparámetro, el \textbf{tamaño del haz} $k$, y
+procede así:
+
+\begin{enumerate}
+  \item En el primer paso se eligen los $k$ tokens de mayor probabilidad; cada
+        uno inicia un candidato.
+  \item En cada paso siguiente se extiende cada uno de los $k$ candidatos con
+        todos los tokens posibles ($k|\mathcal{Y}|$ opciones) y se conservan
+        los $k$ de mayor probabilidad conjunta, calculada con la regla de la
+        cadena, por ejemplo
+        $P(A,B,y_3\mid\mathbf{c}) = P(A,B\mid\mathbf{c})\,P(y_3\mid A,B,\mathbf{c})$.
+  \item Se repite hasta emitir \eos{} o alcanzar el largo máximo $T'$.
+\end{enumerate}
+
+Con $k=1$ se recupera la búsqueda voraz. La Figura~\ref{fig:haz} ilustra un
+ejemplo con $k=2$, $T'=3$ y vocabulario $\{A,B,C,D,E\}$, uno de los cuales es
+\eos. Los candidatos finales son A, C, AB, CE, ABD y CED; se descarta todo lo
+que sigue a \eos{} y se elige entre ellos con una puntuación normalizada.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.3,
+      n/.style={draw=UCMNavy, rounded corners=2pt, minimum width=1.3cm, minimum height=0.6cm, font=\scriptsize\ttfamily},
+      sel/.style={n, fill=AccentGreen!30, very thick},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick},
+      lab/.style={font=\scriptsize, align=center}
+    ]
+    \node[lab] at (0, 1.5) {$t'=1$\\top-2 de $|\mathcal{Y}|=5$};
+    \node[lab] at (2.4, 1.5) {$t'=2$\\top-2 de 10};
+    \node[lab] at (4.8, 1.5) {$t'=3$\\top-2 de 10};
+    \node[sel] (a1) at (0, 0.5) {A};
+    \node[sel] (c1) at (0, -0.5) {C};
+    \node[lab, text=mitgray] at (0, -1.2) {B, D, E\\descartados};
+    \node[sel] (a2) at (2.4, 0.5) {AB};
+    \node[sel] (c2) at (2.4, -0.5) {CE};
+    \node[lab, text=mitgray] at (2.4, -1.2) {8 descartados};
+    \node[sel] (a3) at (4.8, 0.5) {ABD};
+    \node[sel] (c3) at (4.8, -0.5) {CED};
+    \node[lab, text=mitgray] at (4.8, -1.2) {8 descartados};
+    \draw[a] (a1) -- (a2); \draw[a] (c1) -- (c2);
+    \draw[a] (a2) -- (a3); \draw[a] (c2) -- (c3);
+  \end{tikzpicture}
+  \caption{Búsqueda en haz con $k=2$ y $T'=3$.}
+  \label{fig:haz}
+\end{figure}
+
+\subsection{Puntuación final y efecto del tamaño del haz}
+
+Entre los candidatos finales, de largo $L$, se elige el de mayor puntuación
+\formula{\[
+  \frac{1}{L^{\alpha}}\log P(y_1,\ldots,y_L\mid\mathbf{c}) = \frac{1}{L^{\alpha}}\sum_{t'=1}^{L}\log P(y_{t'}\mid y_1,\ldots,y_{t'-1},\mathbf{c}).
+\]}
+Sin normalizar, las secuencias largas salen perjudicadas, porque cada token
+agrega un término $\log P<0$. El factor $L^{\alpha}$ compensa ese efecto;
+usualmente se usa $\alpha = 0.75$. El costo total es
+$\mathcal{O}(k|\mathcal{Y}|T')$. Un $k$ mayor explora más hipótesis a costa de
+más cómputo y memoria. La Tabla~\ref{tab:beam-k} muestra el efecto en el
+laboratorio, sobre 200 oraciones de prueba: el tiempo crece rápidamente con $k$,
+mientras que la mejora en BLEU es pequeña.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Efecto del tamaño del haz (200 oraciones de prueba).}
+  \label{tab:beam-k}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    $k$ & 1 & 2 & 4 & 8 \\
+    \midrule
+    BLEU & 0.431 & 0.442 & 0.440 & 0.445 \\
+    Tiempo (s) & 1.1 & 2.7 & 8.0 & 22.3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------
+\section{Evaluación con BLEU}
+
+\subsection{La métrica}
+
+BLEU (\emph{Bilingual Evaluation Understudy})~\cite{papineni2002} compara los
+$n$-gramas de la predicción con los de la referencia. Sea $p_n$ la precisión de
+$n$-gramas: el número de $n$-gramas coincidentes dividido por el número de
+$n$-gramas presentes en la predicción. La versión usada en d2l~\cite{zhang2023}
+es
+\formula{\[
+  \mathrm{BLEU} = \exp\Big(\min\big(0,\,1-\frac{\mathrm{len}_{\mathrm{ref}}}{\mathrm{len}_{\mathrm{pred}}}\big)\Big)\prod_{n=1}^{k} p_n^{1/2^n},
+\]}
+\noindent donde $k$ es el largo máximo de $n$-grama considerado. El exponente
+$1/2^n$ ---el artículo original usa $1/n$--- pondera más los $n$-gramas cortos.
+El primer factor es la \textbf{penalización por brevedad}, que castiga las
+predicciones más cortas que la referencia. BLEU vale 1 si la predicción es
+idéntica a la referencia.
+
+Dos ejemplos ilustran la fórmula. Con referencia \texttt{A B C D E F} y
+predicción \texttt{A B B C D}, las precisiones son $p_1=4/5$, $p_2=3/4$,
+$p_3=1/3$ y $p_4=0$. Con la misma referencia, de largo 6, y la predicción
+\texttt{A B}, de largo 2, con $k=2$, ambas precisiones valen 1, pero la
+penalización por brevedad es $\exp(1-6/2)\approx 0.14$.
+
+\begin{alerta}[Limitación]
+  BLEU mide coincidencia superficial: una buena paráfrasis puede obtener una
+  puntuación baja.
+\end{alerta}
+
+\subsection{Ejemplos de traducción}
+
+La Tabla~\ref{tab:traducciones} muestra traducciones del modelo seq2seq con LSTM
+tras seis épocas. En el conjunto de prueba, el modelo obtiene una pérdida de
+1.420, una perplejidad de 4.14 y un BLEU (con $k=2$, sobre 500 pares) de 0.446
+con búsqueda voraz y 0.454 con haz de tamaño 4.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Traducciones inglés $\to$ francés tras seis épocas (una ejecución).}
+  \label{tab:traducciones}
+  \begin{tabular}{@{}>{\raggedright}p{3.4cm}>{\raggedright}p{4.6cm}>{\raggedright\arraybackslash}p{4.2cm}@{}}
+    \toprule
+    Entrada & Voraz & Haz ($k=4$) \\
+    \midrule
+    \texttt{go .} & \texttt{va te détendre !} & \texttt{continuez.} \\
+    \texttt{i lost .} & \texttt{j'ai perdu la gorge.} & \texttt{j'ai perdu les oreilles.} \\
+    \texttt{he's calm .} & \texttt{il n'en a pas le moral.} & \texttt{il n'a pas l'air.} \\
+    \texttt{i'm home .} & \texttt{je suis à la maison.} & \texttt{je suis à la maison.} \\
+    \texttt{how are you doing today ?} & \texttt{comment vous faites-vous aujourd'hui ?} & \texttt{comment allez-vous aujourd'hui ?} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Las frases cortas y comunes se traducen bien; otras resultan \textbf{fluidas
+pero incorrectas}, como \texttt{j'ai perdu la gorge} (``perdí la garganta'').
+El modelo es un modelo de lenguaje francés condicionado en la entrada: genera
+francés gramatical aun cuando se equivoca en el contenido. La búsqueda en haz
+cambió la salida en cuatro de los cinco ejemplos. Como se trata de una sola
+ejecución, las traducciones cambian con la semilla y con el número de épocas.
+
+% -----------------------------------------------------------------
+\section{Atención de Bahdanau}
+
+\subsection{El cuello de botella del contexto fijo}
+
+En el modelo seq2seq básico, toda la entrada se comprime en un \textbf{único
+vector} $\mathbf{c}$ de tamaño fijo, igual para todos los pasos del
+decodificador. Esto plantea dos problemas: para oraciones largas es inviable
+resumirlo todo en un vector, y al producir cada palabra \textbf{no todas} las
+palabras de entrada son relevantes. La propuesta de Bahdanau et
+al.~\cite{bahdanau2015} es usar un contexto $\mathbf{c}_{t'}$ \textbf{distinto
+en cada paso}, recalculado a partir de los estados del codificador
+$\mathbf{h}_t$ y del estado previo del decodificador $\mathbf{s}_{t'-1}$. En la
+terminología que se formaliza en el Capítulo~\ref{cap:transformer}, el estado
+del decodificador actúa como \textbf{consulta} (\emph{query}) y los estados del
+codificador como \textbf{claves y valores} (Tabla~\ref{tab:simple-vs-atencion}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Seq2seq simple frente a seq2seq con atención.}
+  \label{tab:simple-vs-atencion}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    & Seq2seq simple & Con atención \\
+    \midrule
+    Contexto & $\mathbf{c}$ fijo (por ejemplo, $\mathbf{h}_T$) & $\mathbf{c}_{t'}$ cambia con $t'$ \\
+    Estado del decodificador & $g(y_{t'-1},\mathbf{c},\mathbf{s}_{t'-1})$ & $g(y_{t'-1},\mathbf{c}_{t'},\mathbf{s}_{t'-1})$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Atención aditiva: el contexto como promedio ponderado}
+
+El contexto es una \textbf{agrupación por atención} (\emph{attention pooling})
+de los estados del codificador:
+\formula{\[
+  \mathbf{c}_{t'} = \sum_{t=1}^{T}\alpha(\mathbf{s}_{t'-1},\mathbf{h}_t)\,\mathbf{h}_t .
+\]}
+Los pesos se obtienen con un softmax sobre puntajes aditivos:
+\formula{\[
+  \alpha(\mathbf{q},\mathbf{k}_i)=\frac{\exp a(\mathbf{q},\mathbf{k}_i)}{\sum_{j}\exp a(\mathbf{q},\mathbf{k}_j)},\qquad a(\mathbf{q},\mathbf{k}) = \mathbf{w}_v^{\top}\tanh(\mathbf{W}_q\mathbf{q}+\mathbf{W}_k\mathbf{k}).
+\]}
+Los parámetros $\mathbf{W}_q$, $\mathbf{W}_k$ y $\mathbf{w}_v$ se aprenden junto
+con el resto de la red. Como los pesos suman uno, $\mathbf{c}_{t'}$ pertenece a
+la envolvente convexa de los $\mathbf{h}_t$. Luego, $\mathbf{c}_{t'}$ participa
+en el cálculo del estado y del siguiente token:
+$\mathbf{s}_{t'} = g(y_{t'-1},\mathbf{c}_{t'},\mathbf{s}_{t'-1})$
+(Figura~\ref{fig:aditiva}).
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=1.1,
+      h/.style={draw=UCMNavy, fill=UCMBlue!25, rounded corners=2pt, minimum width=1.1cm, minimum height=0.6cm, font=\small},
+      s/.style={draw=UCMNavy, fill=AccentGreen!25, rounded corners=2pt, minimum width=1.5cm, minimum height=0.6cm, font=\small},
+      c/.style={draw=StanfordRed, fill=orange!20, rounded corners=2pt, minimum width=1.8cm, minimum height=0.6cm, font=\small},
+      a/.style={-{Stealth[length=1.6mm]}, UCMNavy, thick}
+    ]
+    \foreach \i in {1,2,3,4}{\node[h] (h\i) at (\i*1.4, 0) {$\mathbf{h}_{\i}$};}
+    \node[c] (c) at (3.5, 2.0) {$\mathbf{c}_{t'}$};
+    \foreach \i in {1,2,3,4}{\draw[a] (h\i) -- node[font=\scriptsize, pos=0.55, fill=white, inner sep=1pt] {$\alpha_{\i}$} (c);}
+    \node[s] (sq) at (6.8, 2.0) {$\mathbf{s}_{t'-1}$};
+    \draw[a, StanfordRed, dashed] (sq) -- node[above, font=\scriptsize, text=StanfordRed] {consulta} (c);
+    \node[s] (sn) at (3.5, 3.6) {$\mathbf{s}_{t'}$};
+    \draw[a] (c) -- (sn);
+    \node[font=\small\ttfamily] (y) at (5.4, 3.6) {$y_{t'-1}$};
+    \draw[a] (y) -- (sn);
+    \node[font=\small\bfseries, text=UCMNavy] at (3.5, -0.8) {claves = valores = estados del codificador};
+  \end{tikzpicture}
+  \caption{El contexto como promedio de los estados del codificador ponderado por la atención.}
+  \label{fig:aditiva}
+\end{figure}
+
+\subsection{Un decodificador con atención}
+
+El Código~\ref{lst:attn} implementa la atención aditiva y un paso del
+decodificador con atención. La máscara vale \texttt{True} en las posiciones
+reales, de modo que el relleno recibe peso cero tras el softmax. La consulta es
+el último estado oculto de la última capa; el contexto se concatena con el
+embedding del token previo; y los estados finales del codificador inicializan
+$(\mathbf{H},\mathbf{C})$. A diferencia del modelo sin atención, durante el
+entrenamiento el decodificador debe avanzar paso a paso, porque cada contexto
+depende del estado anterior.
+
+\begin{lstlisting}[caption={Atención aditiva y decodificador con atención.}, label={lst:attn}]
+class AdditiveAttention(nn.Module):
+    def __init__(self, hidden_dim):
+        super().__init__()
+        self.W_q = nn.Linear(hidden_dim, hidden_dim, bias=False)
+        self.W_k = nn.Linear(hidden_dim, hidden_dim, bias=False)
+        self.w_v = nn.Linear(hidden_dim, 1, bias=False)
+
+    def forward(self, q, K, mask):
+        # q: (B, H)   K = V: (B, T, H)   mask: (B, T)
+        a = self.w_v(torch.tanh(self.W_q(q).unsqueeze(1) + self.W_k(K)))
+        a = a.squeeze(-1).masked_fill(~mask, -1e9)
+        w = torch.softmax(a, dim=-1)           # (B, T)
+        return (w.unsqueeze(-1) * K).sum(1), w
+
+# dentro de AttnDecoderLSTM
+def step(self, y_prev, state, enc_out, mask):
+    h, c = state
+    context, w = self.attention(h[-1], enc_out, mask)
+    x = torch.cat([self.embedding(y_prev), context], dim=-1).unsqueeze(1)
+    o, state = self.rnn(x, state)
+    return self.out(o[:, 0]), state, w
+
+# Seq2SeqAttnLSTM.forward: teacher forcing paso a paso
+ctx = self.start(src, lengths)   # (state, enc_out, mask)
+outputs = []
+for t in range(tgt_in.size(1)):
+    logits, ctx, _ = self.step(tgt_in[:, t], ctx)
+    outputs.append(logits)
+return torch.stack(outputs, dim=1)    # (B, T', V)
+\end{lstlisting}
+
+\subsection{Resultados con atención}
+
+La Figura~\ref{fig:pesos-atencion} muestra los pesos de atención al traducir
+\texttt{i'm home .} como \texttt{je suis chez moi.}. Las filas corresponden a
+los tokens generados y las columnas a los tokens de entrada; cada fila suma uno.
+Los pesos \textbf{no son uniformes}: \emph{suis} y \emph{chez} atienden casi por
+completo a \emph{home}, y el punto de salida atiende al punto de entrada. El
+modelo aprendió un \textbf{alineamiento} entre las dos lenguas sin que nadie se
+lo indicara.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.5\textwidth]{figures/seq2seq_attention.pdf}
+  \caption{Pesos de atención al traducir \texttt{i'm home .} $\to$ \texttt{je suis chez moi.} (laboratorio).}
+  \label{fig:pesos-atencion}
+\end{figure}
+
+La Tabla~\ref{tab:con-sin-atencion} compara los modelos con y sin atención tras
+seis épocas. Con apenas un 5\% más de parámetros, la atención mejora todas las
+métricas, y la mejora en BLEU es algo mayor en las 300 oraciones más largas.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Seq2seq sin y con atención (seis épocas).}
+  \label{tab:con-sin-atencion}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    & seq2seq & + atención \\
+    \midrule
+    Parámetros & 8.26 M & 8.65 M \\
+    Pérdida de prueba & 1.420 & 1.390 \\
+    Perplejidad & 4.14 & 4.02 \\
+    BLEU voraz & 0.446 & 0.459 \\
+    BLEU haz ($k=4$) & 0.454 & 0.473 \\
+    BLEU oraciones cortas & 0.442 & 0.464 \\
+    BLEU 300 oraciones más largas & 0.271 & 0.295 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{alerta}[Cautela]
+  Se trata de un solo entrenamiento por modelo y de pocas épocas. Las
+  diferencias son pequeñas y consistentes con el efecto de la atención, pero no
+  concluyentes. Es necesario reentrenar con otras semillas antes de afirmar una
+  mejora.
+\end{alerta}
+
+% -----------------------------------------------------------------
+\section{Síntesis, laboratorio y ejercicios}
+
+\subsection{Síntesis}
+
+Un modelo seq2seq combina dos redes recurrentes ---aquí, LSTM---: un
+codificador que produce un contexto y un decodificador que genera la salida. Se
+entrena con \emph{teacher forcing}, alimentando \bos{} más el objetivo y
+comparando con el objetivo desplazado, y con una máscara que excluye el relleno
+de la pérdida. Para predecir se usa la búsqueda voraz ($k=1$) o la búsqueda en
+haz, con una puntuación normalizada por $L^{\alpha}$, y la calidad se mide con
+BLEU. La atención de Bahdanau,
+$\mathbf{c}_{t'}=\sum_t\alpha(\mathbf{s}_{t'-1},\mathbf{h}_t)\mathbf{h}_t$,
+resuelve el cuello de botella del contexto fijo. Sin embargo, el decodificador
+sigue siendo recurrente y, por lo tanto, secuencial. El
+Capítulo~\ref{cap:transformer} da el paso siguiente: usar la atención como
+\emph{único} mecanismo, en la arquitectura Transformer.
+
+\subsection{Laboratorio}
+
+El cuaderno \texttt{3.3\_RNN\_seq2seq.ipynb} implementa todo el capítulo:
+codificador y decodificador LSTM, \emph{teacher forcing}, pérdida enmascarada,
+búsqueda voraz y en haz, BLEU y el decodificador con atención.
+
+\subsection{Ejercicios}
+
+\begin{enumerate}
+  \item Ajuste los hiperparámetros para mejorar la traducción.
+  \item Reentrene el modelo sin la máscara. ¿Qué se observa y por qué?
+        (Sugerencia: el modelo aprende a ``predecir'' relleno y la pérdida se
+        diluye con posiciones triviales.)
+  \item Si el codificador y el decodificador difieren en número de capas o de
+        unidades ocultas, ¿cómo se puede inicializar el estado del
+        decodificador?
+  \item Reemplace \emph{teacher forcing} por la predicción previa durante el
+        entrenamiento y compare la velocidad de convergencia.
+  \item Reemplace la LSTM por una GRU y compare los resultados.
+  \item ¿Qué otras formas de diseñar la capa de salida del decodificador
+        existen?
+  \item Estudie cómo afecta el tamaño del haz $k$ a la calidad y a la
+        velocidad de la traducción.
+  \item Reemplace la atención aditiva por atención de producto punto escalado
+        (Capítulo~\ref{cap:transformer}) y compare.
+\end{enumerate}
